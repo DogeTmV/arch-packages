@@ -63,25 +63,12 @@ pub fn update_steps(state: &ShellState) -> Vec<Vec<String>> {
         Some("pacman") => vec![&["sudo", "pacman", "-Sy", "--needed", PACKAGE_NAME]],
         Some("apt") => vec![
             &["sudo", "apt", "update"],
-            &[
-                "sudo",
-                "apt",
-                "install",
-                "--only-upgrade",
-                "-y",
-                PACKAGE_NAME,
-            ],
+            &["sudo", "apt", "install", "--only-upgrade", "-y", PACKAGE_NAME],
         ],
         Some("dnf") => vec![&["sudo", "dnf", "upgrade", "--refresh", "-y", PACKAGE_NAME]],
         Some("zypper") => vec![
             &["sudo", "zypper", "--non-interactive", "refresh"],
-            &[
-                "sudo",
-                "zypper",
-                "--non-interactive",
-                "update",
-                PACKAGE_NAME,
-            ],
+            &["sudo", "zypper", "--non-interactive", "update", PACKAGE_NAME],
         ],
         Some("apk") => vec![
             &["sudo", "apk", "update"],
@@ -278,8 +265,11 @@ mod tests {
 
     fn fake_state(script: &str) -> (ShellState, PathBuf) {
         let id = COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("dogesh_update_unit_{}_{}", std::process::id(), id));
+        let dir = std::env::temp_dir().join(format!(
+            "dogesh_update_unit_{}_{}",
+            std::process::id(),
+            id
+        ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let pacman = dir.join("pacman");
@@ -335,11 +325,11 @@ mod tests {
             "#!/bin/sh\necho \"$*\" >> \"$LOG\"\nif [ \"$1\" = \"-Sy\" ]; then exit 0; fi\nif [ \"$1\" = \"-Q\" ]; then echo 'dogesh 0.1.0-6'; exit 0; fi\nif [ \"$1\" = \"-Si\" ]; then echo 'Version         : 0.1.0-7'; exit 0; fi\nexit 1\n",
         );
         let log = dir.join("calls.log");
-        fs::write(
-            dir.join("sudo"),
-            "#!/bin/sh\necho \"sudo $*\" >> \"$LOG\"\nif [ \"$1\" = \"-n\" ]; then shift; fi\nexec \"$@\"\n",
-        )
-        .unwrap();
+        let sudo = format!(
+            "#!/bin/sh\necho \"sudo $*\" >> \"$LOG\"\nif [ \"$1\" = \"-n\" ]; then shift; fi\nshift\nexec \"{}/pacman\" \"$@\"\n",
+            dir.display()
+        );
+        fs::write(dir.join("sudo"), sudo).unwrap();
         let mut perms = fs::metadata(dir.join("sudo")).unwrap().permissions();
         perms.set_mode(0o755);
         fs::set_permissions(dir.join("sudo"), perms).unwrap();
