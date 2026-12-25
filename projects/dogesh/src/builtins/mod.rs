@@ -3,7 +3,9 @@ pub mod cd;
 pub mod commands;
 pub mod echo;
 pub mod exit;
+pub mod explain;
 pub mod export;
+pub mod fix;
 pub mod history;
 pub mod nosudo;
 pub mod pwd;
@@ -14,8 +16,8 @@ use crate::shell::ShellState;
 use std::io::Write;
 
 pub const BUILTIN_NAMES: &[&str] = &[
-    "alias", "cd", "commands", "echo", "exit", "export", "history", "nosudo", "pwd", "source",
-    "type",
+    "alias", "cd", "commands", "echo", "exit", "explain", "export", "fix", "history", "nosudo",
+    "pwd", "source", "type",
 ];
 
 pub const KEYWORDS: &[&str] = &[
@@ -37,6 +39,8 @@ pub fn run_builtin(
     let status = match name {
         "cd" => cd::run(args, state, out),
         "commands" => commands::run(args, state, out),
+        "explain" => explain::run(args, state, out),
+        "fix" => fix::run(args, state, out),
         "pwd" => pwd::run(args, state, out),
         "exit" => exit::run(args, state),
         "export" => export::run(args, state, out),

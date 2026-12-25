@@ -4,7 +4,10 @@ A simple, beginner-friendly Linux shell written in Rust with fish-like inline co
 
 ## Highlights
 
-- **Fish-like autosuggestions** — gray inline suggestions from your history, friendly commands, aliases, and built-ins (accept with `→` / `End` or word-by-word with `Ctrl+→`).
+- **Fish-like autosuggestions & syntax highlighting** — colored prompt with status-aware `❯` arrow, live command/pipe/string/flag highlighting, and gray inline suggestions from your history, friendly commands, aliases, and built-ins (accept with `→` / `End` or word-by-word with `Ctrl+→`).
+- **Pipelines (`|`)** — pipe any built-in or external command cleanly, e.g. `commands | grep alias` or `apps | grep firefox` (`grep` defaults to `--color=auto`).
+- **`explain <cmd>`** — plain-English explanation of built-ins, aliases, distro commands (including `el` alternates), and external programs.
+- **`fix [cmd]`** — smart local troubleshooter that detects package misspellings against your real package DB (e.g. `fix install pthon` → suggests `install python`), suggests `forcedelete` for blocked `delete` commands, catches command typos (`fix lits` → `list`), and analyzes your last failed command when run with no arguments.
 - **First-run system detection** — reads `/etc/os-release` and probes installed package managers (`apt`, `dnf`, `pacman`, `yay`/`paru`, `zypper`, `apk`, `xbps`), storing mappings in `~/.dogesh_system`.
 - **Universal package & power commands** with optional `el` alternate prefix:
   - `install <pkg>` (`el install` → `yay -S` on Arch; ignored when no alternate exists)

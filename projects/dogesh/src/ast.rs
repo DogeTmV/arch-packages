@@ -69,6 +69,7 @@ pub struct IfBranch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Statement {
     Simple(SimpleCommand),
+    Pipeline(Vec<SimpleCommand>),
     If {
         branches: Vec<IfBranch>,
         else_body: Option<Vec<Statement>>,

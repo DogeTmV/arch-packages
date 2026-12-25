@@ -130,8 +130,11 @@ fn run_interactive() -> i32 {
         .unwrap_or(false);
 
     if first_run_system || first_run_rc {
-        println!("Welcome to Doge Shell (dogesh)!");
+        println!("\x1b[1;36m╭─────────────────────────────────────────────╮\x1b[0m");
+        println!("\x1b[1;36m│\x1b[0m   \x1b[1;33mWelcome to Doge Shell (dogesh)!\x1b[0m           \x1b[1;36m│\x1b[0m");
+        println!("\x1b[1;36m╰─────────────────────────────────────────────╯\x1b[0m");
         println!("{}", state.system.summary_banner());
+        println!("\x1b[90mTips: `commands` lists shortcuts • `explain <cmd>` explains • `fix` suggests fixes\x1b[0m");
         println!();
     }
 

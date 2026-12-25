@@ -1,6 +1,7 @@
-use crate::builtins::{BUILTIN_NAMES, KEYWORDS};
+use crate::builtins::{BUILTIN_NAMES, KEYWORDS, is_builtin};
 use crate::error::ShellError;
 use crate::parser::parse;
+use crate::sys_detect::find_executable_in_path;
 use rustyline::completion::{Completer, Pair};
 use rustyline::highlight::{CmdKind, Highlighter};
 use rustyline::hint::{Hint, Hinter};
@@ -83,6 +84,14 @@ impl DogeHelper {
         }
         set.into_iter().collect()
     }
+
+    fn is_known_command(word: &str, snap: &SuggestSnapshot) -> bool {
+        is_builtin(word)
+            || KEYWORDS.contains(&word)
+            || snap.aliases.iter().any(|a| a == word)
+            || snap.friendly_cmds.iter().any(|f| f == word)
+            || find_executable_in_path(word, &snap.path_var).is_some()
+    }
 }
 
 impl Helper for DogeHelper {}
@@ -105,14 +114,15 @@ impl Hinter for DogeHelper {
             }
         }
 
-        // 2. If still typing the first word (or right after `el `), suggest friendly commands / aliases / built-ins.
-        let is_first_word = !line.contains(' ')
-            || (line.starts_with("el ") && !line[3..].contains(' '));
+        // 2. If typing a command word (start of line, after `| `, or after `el `).
+        let segment = line.rsplit('|').next().unwrap_or(line).trim_start();
+        let is_first_word = !segment.contains(' ')
+            || (segment.starts_with("el ") && !segment[3..].contains(' '));
         if is_first_word {
-            let prefix = line.strip_prefix("el ").unwrap_or(line);
+            let prefix = segment.strip_prefix("el ").unwrap_or(segment);
             if !prefix.is_empty() {
                 let mut candidates = Vec::new();
-                if line.starts_with("el ") {
+                if segment.starts_with("el ") {
                     candidates.extend(snap.alt_cmds.iter().cloned());
                 } else {
                     candidates.extend(snap.friendly_cmds.iter().cloned());
@@ -141,11 +151,104 @@ impl Highlighter for DogeHelper {
     }
 
     fn highlight<'l>(&self, line: &'l str, _pos: usize) -> Cow<'l, str> {
-        Borrowed(line)
+        if line.is_empty() {
+            return Borrowed(line);
+        }
+        let Ok(snap) = self.snapshot.read() else {
+            return Borrowed(line);
+        };
+
+        let mut out = String::with_capacity(line.len() + 32);
+        let chars: Vec<char> = line.chars().collect();
+        let mut i = 0;
+        let mut expect_cmd = true;
+
+        while i < chars.len() {
+            let ch = chars[i];
+            if ch.is_whitespace() {
+                out.push(ch);
+                i += 1;
+                continue;
+            }
+            if ch == '|' || ch == ';' {
+                out.push_str("\x1b[1;35m");
+                out.push(ch);
+                out.push_str("\x1b[0m");
+                expect_cmd = true;
+                i += 1;
+                continue;
+            }
+            if ch == '#' && (i == 0 || chars[i - 1].is_whitespace()) {
+                out.push_str("\x1b[90m");
+                while i < chars.len() {
+                    out.push(chars[i]);
+                    i += 1;
+                }
+                out.push_str("\x1b[0m");
+                break;
+            }
+            if ch == '\'' || ch == '"' {
+                let quote = ch;
+                out.push_str("\x1b[33m");
+                out.push(quote);
+                i += 1;
+                while i < chars.len() {
+                    let c = chars[i];
+                    out.push(c);
+                    i += 1;
+                    if c == '\\' && quote == '"' && i < chars.len() {
+                        out.push(chars[i]);
+                        i += 1;
+                    } else if c == quote {
+                        break;
+                    }
+                }
+                out.push_str("\x1b[0m");
+                expect_cmd = false;
+                continue;
+            }
+
+            let start = i;
+            while i < chars.len()
+                && !chars[i].is_whitespace()
+                && chars[i] != '|'
+                && chars[i] != ';'
+            {
+                i += 1;
+            }
+            let word: String = chars[start..i].iter().collect();
+
+            if expect_cmd {
+                if Self::is_known_command(&word, &snap) {
+                    if word == "el" {
+                        out.push_str("\x1b[1;35mel\x1b[0m");
+                        // Next word is still a command position after `el`
+                        expect_cmd = true;
+                        continue;
+                    }
+                    out.push_str("\x1b[36m");
+                    out.push_str(&word);
+                    out.push_str("\x1b[0m");
+                } else {
+                    out.push_str("\x1b[31m");
+                    out.push_str(&word);
+                    out.push_str("\x1b[0m");
+                }
+                expect_cmd = false;
+            } else if word.starts_with('-') {
+                out.push_str("\x1b[94m");
+                out.push_str(&word);
+                out.push_str("\x1b[0m");
+            } else {
+                out.push_str(&word);
+            }
+        }
+
+        Owned(out)
     }
 
     fn highlight_char(&self, _line: &str, _pos: usize, _kind: CmdKind) -> bool {
-        false
+        true
     }
 }
 
@@ -160,7 +263,7 @@ impl Completer for DogeHelper {
     ) -> rustyline::Result<(usize, Vec<Pair>)> {
         let before = &line[..pos];
         let start = before
-            .rfind(|c: char| c.is_whitespace() || c == ';')
+            .rfind(|c: char| c.is_whitespace() || c == ';' || c == '|')
             .map(|i| i + 1)
             .unwrap_or(0);
         let word = &before[start..];
@@ -171,10 +274,10 @@ impl Completer for DogeHelper {
             .map(|g| g.clone())
             .unwrap_or_default();
 
-        // Command position: start of line, after `;`, or right after `el `
         let prefix_trim = before[..start].trim_end();
         let is_cmd_pos = prefix_trim.is_empty()
             || prefix_trim.ends_with(';')
+            || prefix_trim.ends_with('|')
             || prefix_trim == "el"
             || prefix_trim.ends_with(" then")
             || prefix_trim.ends_with(" do")
@@ -193,7 +296,6 @@ impl Completer for DogeHelper {
             return Ok((start, pairs));
         }
 
-        // Argument position: filesystem path completion
         let pairs = complete_paths(word, &snap.cwd, &snap.home);
         Ok((start, pairs))
     }

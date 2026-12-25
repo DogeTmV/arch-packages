@@ -122,8 +122,31 @@ impl Parser {
             Some("if") => self.parse_if(),
             Some("while") => self.parse_while(),
             Some("for") => self.parse_for(),
-            _ => Ok(Statement::Simple(self.parse_simple()?)),
+            _ => self.parse_pipeline(),
         }
+    }
+
+    fn parse_pipeline(&mut self) -> Result<Statement, ShellError> {
+        let first = self.parse_simple()?;
+        if !matches!(self.peek(), Some(Token::Pipe)) {
+            return Ok(Statement::Simple(first));
+        }
+        let mut stages = vec![first];
+        while matches!(self.peek(), Some(Token::Pipe)) {
+            self.bump(); // '|'
+            while matches!(self.peek(), Some(Token::Newline)) {
+                self.bump();
+            }
+            if self.peek().is_none() {
+                return Err(ShellError::incomplete("expected command after `|`"));
+            }
+            let next = self.parse_simple()?;
+            if next.assignments.is_empty() && next.args.is_empty() {
+                return Err(ShellError::syntax("expected command after `|`"));
+            }
+            stages.push(next);
+        }
+        Ok(Statement::Pipeline(stages))
     }
 
     fn parse_if(&mut self) -> Result<Statement, ShellError> {

@@ -1,8 +1,8 @@
 use crate::shell::ShellState;
 use std::ffi::CStr;
 
-pub const DEFAULT_PROMPT: &str = r"\u@\h:\w\$ ";
-pub const DEFAULT_PS2: &str = "> ";
+pub const DEFAULT_PROMPT: &str = r"\e[1;36m\u@\h\e[0m \e[1;34m\w\e[0m \s ";
+pub const DEFAULT_PS2: &str = "\x1b[90m…\x1b[0m ";
 
 pub fn render_prompt(template: &str, state: &ShellState) -> String {
     let mut out = String::new();
@@ -18,6 +18,15 @@ pub fn render_prompt(template: &str, state: &ShellState) -> String {
             Some('w') => out.push_str(&display_cwd(state, false)),
             Some('W') => out.push_str(&display_cwd(state, true)),
             Some('$') => out.push(if is_root() { '#' } else { '$' }),
+            Some('s') => {
+                // Status-aware prompt arrow: green on success, red on error.
+                let sym = if is_root() { '#' } else { '❯' };
+                if state.last_status == 0 {
+                    out.push_str(&format!("\x1b[1;32m{sym}\x1b[0m"));
+                } else {
+                    out.push_str(&format!("\x1b[1;31m{sym}\x1b[0m"));
+                }
+            }
             Some('?') => out.push_str(&state.last_status.to_string()),
             Some('\\') => out.push('\\'),
             Some('[') | Some(']') => {
@@ -106,5 +115,14 @@ mod tests {
 
         let rendered = render_prompt(r"\u:\w (\W) [\?] \$ ", &state);
         assert_eq!(rendered, "doge:~/projects (projects) [42] $ ");
+    }
+
+    #[test]
+    fn renders_status_arrow_color() {
+        let mut state = ShellState::new_bare();
+        state.last_status = 0;
+        assert!(render_prompt(r"\s", &state).contains("\x1b[1;32m"));
+        state.last_status = 1;
+        assert!(render_prompt(r"\s", &state).contains("\x1b[1;31m"));
     }
 }

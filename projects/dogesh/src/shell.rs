@@ -43,6 +43,7 @@ alias last='tail -n 20'
 alias watchfile='tail -f'
 alias findfile='find . -iname'
 alias findtext='grep -rnI'
+alias grep='grep --color=auto'
 alias count='wc -l'
 alias compare='diff -u'
 
@@ -82,9 +83,9 @@ alias recent='history 20'
 alias config='nano ~/.dogeshrc'
 alias reload='source ~/.dogeshrc'
 
-# Customize your prompt using escapes: \u (user), \h (host), \w (cwd), \W (dir), \$, \?
-# export DOGE_PROMPT='\u@\h:\w\$ '
-# export DOGE_PS2='> '
+# Customize your prompt using escapes: \u (user), \h (host), \w (cwd), \W (dir), \s (status arrow), \$, \?
+# export DOGE_PROMPT='\e[1;36m\u@\h\e[0m \e[1;34m\w\e[0m \s '
+# export DOGE_PS2='\e[90m…\e[0m '
 
 # Sudo session settings (set to 0 to disable)
 # export DOGE_SUDO_ON_START=1
@@ -100,6 +101,8 @@ pub struct ShellState {
     pub sudo_cmds: BTreeSet<String>,
     pub history: Vec<String>,
     pub last_status: i32,
+    pub last_cmd: String,
+    pub last_stderr: String,
     pub cwd: PathBuf,
     pub should_exit: Option<i32>,
     pub interactive: bool,
@@ -154,6 +157,8 @@ impl ShellState {
             sudo_cmds,
             history: Vec::new(),
             last_status: 0,
+            last_cmd: String::new(),
+            last_stderr: String::new(),
             cwd,
             should_exit: None,
             interactive,
@@ -170,6 +175,8 @@ impl ShellState {
             sudo_cmds: BTreeSet::new(),
             history: Vec::new(),
             last_status: 0,
+            last_cmd: String::new(),
+            last_stderr: String::new(),
             cwd: PathBuf::from("/"),
             should_exit: None,
             interactive: false,
@@ -243,7 +250,6 @@ impl ShellState {
         self.history.push(trimmed.to_string());
     }
 
-    /// Ensures `~/.dogeshrc` exists on first run, seeding the friendly default aliases.
     pub fn ensure_default_rc(path: &Path) -> bool {
         if path.exists() {
             return false;
@@ -251,7 +257,6 @@ impl ShellState {
         fs::write(path, DEFAULT_DOGESHRC).is_ok()
     }
 
-    /// Loads and evaluates a startup config or script file.
     pub fn load_rc_file(&mut self, path: &Path, sudo_session: Option<&mut SudoSession>) -> i32 {
         let Ok(content) = fs::read_to_string(path) else {
             return 1;
@@ -298,6 +303,7 @@ fn default_aliases(editor: &str, monitor: &str) -> HashMap<String, String> {
         ("watchfile", "tail -f"),
         ("findfile", "find . -iname"),
         ("findtext", "grep -rnI"),
+        ("grep", "grep --color=auto"),
         ("count", "wc -l"),
         ("compare", "diff -u"),
         // Archives
@@ -306,7 +312,10 @@ fn default_aliases(editor: &str, monitor: &str) -> HashMap<String, String> {
         ("pack", "tar -czvf"),
         ("unpack", "tar -xf"),
         // System & processes
-        ("services", "systemctl list-units --type=service --state=running"),
+        (
+            "services",
+            "systemctl list-units --type=service --state=running",
+        ),
         ("startsvc", "sudo systemctl start"),
         ("stopsvc", "sudo systemctl stop"),
         ("svcstatus", "systemctl status"),
@@ -354,9 +363,8 @@ fn load_sudo_cmds(path: &Path) -> BTreeSet<String> {
 }
 
 fn save_sudo_cmds(path: &Path, cmds: &BTreeSet<String>) -> io::Result<()> {
-    let mut out = String::from(
-        "# Commands Doge Shell learned require sudo (remove with `nosudo <cmd>`)\n",
-    );
+    let mut out =
+        String::from("# Commands Doge Shell learned require sudo (remove with `nosudo <cmd>`)\n");
     for cmd in cmds {
         out.push_str(cmd);
         out.push('\n');

@@ -43,6 +43,7 @@ fn eval_statement(
 ) -> i32 {
     match stmt {
         Statement::Simple(cmd) => eval_simple(cmd, state, out, sudo_session),
+        Statement::Pipeline(stages) => eval_pipeline(stages, state, out, sudo_session),
         Statement::If {
             branches,
             else_body,
@@ -114,6 +115,89 @@ fn eval_statement(
     }
 }
 
+/// Evaluates a pipeline (`cmd1 | cmd2 | ...`).
+/// Supports piping built-ins (e.g. `commands | grep alias`) and external commands interchangeably.
+fn eval_pipeline(
+    stages: &[SimpleCommand],
+    state: &mut ShellState,
+    out: &mut dyn Write,
+    _sudo_session: Option<&mut SudoSession>,
+) -> i32 {
+    let mut prev_stdout: Vec<u8> = Vec::new();
+    let mut last_status = 0;
+
+    for (idx, cmd) in stages.iter().enumerate() {
+        let is_first = idx == 0;
+        let is_last = idx + 1 == stages.len();
+
+        let mut expanded_assigns = Vec::with_capacity(cmd.assignments.len());
+        for (name, word) in &cmd.assignments {
+            match expand_word_to_string(word, state) {
+                Ok(val) => expanded_assigns.push((name.clone(), val)),
+                Err(err) => {
+                    eprintln!("dogesh: {err}");
+                    return err.exit_status();
+                }
+            }
+        }
+
+        let mut args = Vec::new();
+        for word in &cmd.args {
+            match expand_word_split(word, state) {
+                Ok(parts) => args.extend(parts),
+                Err(err) => {
+                    eprintln!("dogesh: {err}");
+                    return err.exit_status();
+                }
+            }
+        }
+        if args.is_empty() {
+            continue;
+        }
+
+        let resolved = resolve_command_prefix(args, state);
+        if resolved.is_empty() {
+            continue;
+        }
+        let name = resolved[0].clone();
+        let rest = resolved[1..].to_vec();
+
+        let mut stage_out = Vec::new();
+        if let Some(status) = run_builtin(&name, &rest, state, &mut stage_out) {
+            last_status = status;
+            if is_last {
+                let _ = out.write_all(&stage_out);
+                let _ = out.flush();
+            } else {
+                prev_stdout = stage_out;
+            }
+            continue;
+        }
+
+        let stdin_data = if is_first {
+            None
+        } else {
+            Some(prev_stdout.as_slice())
+        };
+
+        match run_external_piped(&name, &rest, &expanded_assigns, state, stdin_data, !is_last) {
+            Ok((status, bytes)) => {
+                last_status = status;
+                if !is_last {
+                    prev_stdout = bytes;
+                }
+            }
+            Err((status, msg)) => {
+                eprintln!("{msg}");
+                last_status = status;
+                prev_stdout.clear();
+            }
+        }
+    }
+
+    last_status
+}
+
 fn eval_simple(
     cmd: &SimpleCommand,
     state: &mut ShellState,
@@ -149,6 +233,8 @@ fn eval_simple(
         return state.last_status;
     }
 
+    let raw_cmd_line = args.join(" ");
+    let is_fix_cmd = args[0] == "fix";
     let resolved = resolve_command_prefix(args, state);
     if resolved.is_empty() {
         return 0;
@@ -158,17 +244,30 @@ fn eval_simple(
     let rest = resolved[1..].to_vec();
 
     if let Some(status) = run_builtin(&name, &rest, state, out) {
+        if !is_fix_cmd && status != 0 {
+            state.last_cmd = raw_cmd_line;
+        }
         return status;
     }
 
-    spawn_external(&name, &rest, &expanded_assigns, state, sudo_session)
+    let (status, err_tail) =
+        spawn_external(&name, &rest, &expanded_assigns, state, sudo_session);
+    if !is_fix_cmd {
+        if status != 0 {
+            state.last_cmd = raw_cmd_line;
+            state.last_stderr = err_tail;
+        } else {
+            state.last_stderr.clear();
+        }
+    }
+    status
 }
 
 /// Applies:
 /// 1. `el` alternate modifier (falls back to ignoring `el` if no alternate exists).
 /// 2. Distro-detected friendly commands (`install`, `remove`, `update`, `upgrade`, `search`, `info`, `cleanup`, `installed`, `restart`, `shutdown`).
-/// 3. User/default aliases (`print` -> `cat`, `list` -> `ls`, `go` -> `cd`, `delete` -> `rm -ri`, `forcedelete` -> `rm -rf`, `zip` -> `zip -r`, etc.) with cycle guard.
-fn resolve_command_prefix(mut args: Vec<String>, state: &ShellState) -> Vec<String> {
+/// 3. User/default aliases (`print` -> `cat`, `list` -> `ls`, `go` -> `cd`, `delete` -> `rm -ri`, `forcedelete` -> `rm -rf`, `zip` -> `zip -r`, `grep` -> `grep --color=auto`, etc.) with cycle guard.
+pub fn resolve_command_prefix(mut args: Vec<String>, state: &ShellState) -> Vec<String> {
     if args.is_empty() {
         return args;
     }
@@ -277,7 +376,7 @@ fn eval_statement_captured(stmt: &Statement, state: &mut ShellState, buf: &mut V
             if let Some(status) = run_builtin(name, rest, state, buf) {
                 return status;
             }
-            match run_external_capture(name, rest, &expanded_assigns, state) {
+            match run_external_piped(name, rest, &expanded_assigns, state, None, true) {
                 Ok((status, bytes)) => {
                     buf.extend_from_slice(&bytes);
                     status
@@ -298,11 +397,10 @@ fn spawn_external(
     temp_assigns: &[(String, String)],
     state: &mut ShellState,
     mut sudo_session: Option<&mut SudoSession>,
-) -> i32 {
+) -> (i32, String) {
     let keepalive = state.get_var("DOGE_SUDO_KEEPALIVE") != Some("0");
     let auto_sudo_enabled = state.get_var("DOGE_AUTO_SUDO") != Some("0");
 
-    // If this command was previously learned to need `sudo`, wrap it automatically.
     let base_name = name.rsplit('/').next().unwrap_or(name);
     if !never_auto_sudo(name) && state.sudo_cmds.contains(base_name) {
         if state.interactive
@@ -313,10 +411,12 @@ fn spawn_external(
         let mut sudo_args = Vec::with_capacity(args.len() + 1);
         sudo_args.push(name.to_string());
         sudo_args.extend(args.iter().cloned());
-        return run_external_direct("sudo", &sudo_args, temp_assigns, state, false);
+        return (
+            run_external_direct("sudo", &sudo_args, temp_assigns, state),
+            String::new(),
+        );
     }
 
-    // Prime once-per-terminal `sudo` cache if invoking `sudo` directly.
     if name == "sudo"
         && state.interactive
         && let Some(session) = sudo_session.as_deref_mut()
@@ -330,30 +430,29 @@ fn spawn_external(
         && !never_auto_sudo(name);
 
     if !can_auto_retry {
-        return run_external_direct(name, args, temp_assigns, state, false);
+        return (run_external_direct(name, args, temp_assigns, state), String::new());
     }
 
-    // Run as normal user while live-teeing stderr to detect permission errors.
     let (status, stderr_tail) = run_external_with_stderr_tee(name, args, temp_assigns, state);
     if looks_like_permission_denied(status, &stderr_tail) {
-        eprintln!("dogesh: permission denied — retrying `{name}` with sudo...");
+        eprintln!("\x1b[33mdogesh:\x1b[0m permission denied — retrying `{name}` with sudo...");
         if let Some(session) = sudo_session.as_deref_mut() {
             session.ensure_authenticated(keepalive);
         }
         let mut sudo_args = Vec::with_capacity(args.len() + 1);
         sudo_args.push(name.to_string());
         sudo_args.extend(args.iter().cloned());
-        let retry_status = run_external_direct("sudo", &sudo_args, temp_assigns, state, false);
+        let retry_status = run_external_direct("sudo", &sudo_args, temp_assigns, state);
         if retry_status == 0 && !is_general_file_tool(name) {
             state.remember_sudo_cmd(base_name);
             eprintln!(
-                "dogesh: remembered `{base_name}` needs sudo (undo anytime with `nosudo {base_name}`)"
+                "\x1b[32mdogesh:\x1b[0m remembered `{base_name}` needs sudo (undo anytime with `nosudo {base_name}`)"
             );
         }
-        return retry_status;
+        return (retry_status, stderr_tail);
     }
 
-    status
+    (status, stderr_tail)
 }
 
 fn run_external_direct(
@@ -361,7 +460,6 @@ fn run_external_direct(
     args: &[String],
     temp_assigns: &[(String, String)],
     state: &ShellState,
-    _unused: bool,
 ) -> i32 {
     let path_var = state.get_var("PATH").unwrap_or("");
     let Some(exe) = find_executable_in_path(name, path_var) else {
@@ -369,7 +467,9 @@ fn run_external_direct(
             eprintln!("dogesh: {name}: permission denied or is a directory");
             return 126;
         }
-        eprintln!("dogesh: {name}: command not found");
+        eprintln!(
+            "dogesh: {name}: command not found \x1b[90m(try `fix {name}`)\x1b[0m"
+        );
         return 127;
     };
 
@@ -419,8 +519,9 @@ fn run_external_with_stderr_tee(
             eprintln!("{msg}");
             return (126, msg);
         }
-        eprintln!("dogesh: {name}: command not found");
-        return (127, String::new());
+        let msg = format!("dogesh: {name}: command not found");
+        eprintln!("{msg} \x1b[90m(try `fix {name}`)\x1b[0m");
+        return (127, msg);
     };
 
     let mut env_map: HashMap<&str, &str> = state
@@ -475,21 +576,20 @@ fn run_external_with_stderr_tee(
         })
     });
 
-    let status = child
-        .wait()
-        .map(status_to_code)
-        .unwrap_or(1);
+    let status = child.wait().map(status_to_code).unwrap_or(1);
     let tail = stderr_handle
         .and_then(|h| h.join().ok())
         .unwrap_or_default();
     (status, tail)
 }
 
-fn run_external_capture(
+fn run_external_piped(
     name: &str,
     args: &[String],
     temp_assigns: &[(String, String)],
     state: &ShellState,
+    stdin_data: Option<&[u8]>,
+    capture_stdout: bool,
 ) -> Result<(i32, Vec<u8>), (i32, String)> {
     let path_var = state.get_var("PATH").unwrap_or("");
     let Some(exe) = find_executable_in_path(name, path_var) else {
@@ -511,16 +611,36 @@ fn run_external_capture(
         env_map.insert(k.as_str(), v.as_str());
     }
 
-    let output = Command::new(&exe)
-        .args(args)
+    let mut cmd = Command::new(&exe);
+    cmd.args(args)
         .current_dir(&state.cwd)
         .env_clear()
         .envs(env_map)
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .output()
+        .stdin(if stdin_data.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::inherit()
+        })
+        .stdout(if capture_stdout {
+            Stdio::piped()
+        } else {
+            Stdio::inherit()
+        })
+        .stderr(Stdio::inherit());
+
+    let mut child = cmd
+        .spawn()
         .map_err(|err| (126, format!("dogesh: {name}: {err}")))?;
+
+    if let Some(data) = stdin_data
+        && let Some(mut stdin) = child.stdin.take()
+    {
+        let _ = stdin.write_all(data);
+    }
+
+    let output = child
+        .wait_with_output()
+        .map_err(|err| (1, format!("dogesh: {name}: {err}")))?;
 
     Ok((status_to_code(output.status), output.stdout))
 }

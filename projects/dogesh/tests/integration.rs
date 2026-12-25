@@ -262,3 +262,65 @@ fn reports_standard_exit_codes() {
 
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn pipes_and_grep_alias_work() {
+    let home = make_temp_dir("pipes");
+    let out = run_c("commands | grep zip", &home, None);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stdout.contains("zip"));
+    assert!(stdout.contains("unzip"));
+
+    let out2 = run_c("echo much wow | grep wow", &home, None);
+    assert!(out2.status.success());
+    assert!(String::from_utf8_lossy(&out2.stdout).contains("much wow"));
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn explain_and_fix_builtins_work() {
+    let home = make_temp_dir("explain_fix");
+    let fake_bin = home.join("bin");
+    fs::create_dir_all(&fake_bin).unwrap();
+    write_exec(
+        &fake_bin,
+        "pacman",
+        "#!/bin/sh\nif [ \"$1\" = \"-Ssq\" ]; then printf 'python\\nperl\\npatch\\n'; fi\n",
+    );
+
+    let profile = "\
+distro_name=Arch Linux
+distro_id=arch
+pkg_manager=pacman
+alt_pkg_manager=yay
+cmd.install=sudo pacman -S
+cmd.remove=sudo pacman -R
+alt.install=yay -S
+alt.remove=yay -R
+";
+    fs::write(home.join(".dogesh_system"), profile).unwrap();
+
+    let out = run_c(
+        "explain install; fix install pthon; fix delete locked_dir; fix lits",
+        &home,
+        Some(&fake_bin),
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stdout.contains("Installs a software package"));
+    assert!(stdout.contains("install python"));
+    assert!(stdout.contains("forcedelete locked_dir"));
+    assert!(stdout.contains("list"));
+
+    let _ = fs::remove_dir_all(&home);
+}

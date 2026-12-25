@@ -4,6 +4,7 @@ use crate::error::ShellError;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Token {
     Word(Word),
+    Pipe,
     Newline,
     Semicolon,
 }
@@ -72,6 +73,10 @@ impl<'a> Lexer<'a> {
                     self.bump();
                     return Ok(Some(Token::Semicolon));
                 }
+                Some('|') => {
+                    self.bump();
+                    return Ok(Some(Token::Pipe));
+                }
                 Some(_) => {
                     let word = self.read_word()?;
                     // Line continuation `\<newline>` outside quotes yields empty word parts.
@@ -96,7 +101,7 @@ impl<'a> Lexer<'a> {
 
         while let Some(ch) = self.peek() {
             match ch {
-                ' ' | '\t' | '\r' | '\n' | ';' => break,
+                ' ' | '\t' | '\r' | '\n' | ';' | '|' => break,
                 '\\' => {
                     self.bump();
                     match self.bump() {
