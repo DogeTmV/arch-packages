@@ -1,5 +1,4 @@
 mod ast;
-mod banner;
 mod builtins;
 mod error;
 mod executor;
@@ -116,9 +115,6 @@ fn run_script_text(
 }
 
 fn run_interactive() -> i32 {
-    crate::banner::print_logo();
-    println!();
-
     let (system, first_run_system) = if let Some(home) = env::var_os("HOME") {
         let path = std::path::PathBuf::from(home).join(".dogesh_system");
         SystemProfile::load_or_detect(&path)

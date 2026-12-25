@@ -4,7 +4,6 @@ A simple, beginner-friendly Linux shell written in Rust with fish-like inline co
 
 ## Highlights
 
-- **ASCII startup logo** — Doge Shell's banner is shown whenever you launch an interactive `dogesh` session.
 - **Fish-like autosuggestions & syntax highlighting** — colored prompt with status-aware `❯` arrow, live command/pipe/string/flag highlighting, and gray inline suggestions from your history, friendly commands, aliases, and built-ins (accept with `→` / `End` or word-by-word with `Ctrl+→`).
 - **Pipelines (`|`)** — pipe any built-in or external command cleanly, e.g. `commands | grep alias` or `apps | grep firefox` (`grep` defaults to `--color=auto`).
 - **`explain <cmd>`** — plain-English explanation of built-ins, aliases, distro commands (including `el` alternates), and external programs.
