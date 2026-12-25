@@ -93,9 +93,11 @@ impl SudoSession {
     /// a lightweight `sudo -n -v` keepalive thread if enabled.
     pub fn ensure_authenticated(&mut self, keepalive_enabled: bool) -> bool {
         if self.active && sudo_cache_valid() {
+            crate::sudo_guard::ensure_setup();
             return true;
         }
         if sudo_cache_valid() {
+            crate::sudo_guard::ensure_setup();
             self.active = true;
             if keepalive_enabled {
                 self.start_keepalive();
@@ -115,6 +117,7 @@ impl SudoSession {
             if keepalive_enabled {
                 self.start_keepalive();
             }
+            crate::sudo_guard::ensure_setup();
         }
         ok
     }

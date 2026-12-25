@@ -25,8 +25,9 @@ A simple, beginner-friendly Linux shell written in Rust with fish-like inline co
   - **Archives**: `zip`, `unzip`, `pack`, `unpack`
   - **System & processes**: `services`, `startsvc`, `stopsvc`, `svcstatus`, `logs`, `apps`, `findapp`, `killapp`, `monitor`, `ram`, `disk`, `size`, `uptime`
   - **Network & helpers**: `download`, `fetch`, `myip`, `localip`, `ports`, `check`, `makeexec`, `me`, `cls`, `now`, `recent`, `config`, `reload`
-- **Smart once-per-terminal `sudo`**:
-  - Runs `sudo -v` once on interactive launch (never reads or stores your password) and keeps the TTY ticket alive until you close the terminal.
+- **Smart once-per-login `sudo`**:
+  - Runs `sudo -v` once on interactive launch (never reads or stores your password).
+  - Installs a sudoers drop-in (`timestamp_timeout=-1`, `timestamp_type=global`) and a user systemd unit for the sudo guard, so the credential persists across terminals until you log out, lock the screen, or shut down.
   - Commands still run as your normal user unless they need root.
   - On `Permission denied`, retries with `sudo` and remembers admin commands in `~/.dogesh_sudo_cmds` (manage with `nosudo`).
 - **Built-ins & scripting**: `cd`, `pwd`, `exit`, `export`, `alias`, `echo`, `type`, `history`, `commands`, `nosudo`, `source` (`.`), quoting, `$VAR`/`${VAR}`/`$?`/`~`, `if`/`elif`/`else`/`fi`, `for`, `while`, and `$(...)`.

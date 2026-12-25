@@ -11,6 +11,7 @@ mod parser;
 mod prompt;
 mod self_update;
 mod shell;
+mod sudo_guard;
 mod sudo_session;
 mod sys_detect;
 mod terminals;
@@ -51,6 +52,10 @@ fn main() -> ExitCode {
         Some("-v") | Some("--version") => {
             println!("{}", crate::version::display_version());
             ExitCode::SUCCESS
+        }
+        Some("--sudo-guard") => {
+            let code = sudo_guard::run_guard();
+            ExitCode::from(code as u8)
         }
         Some("-h") | Some("--help") => {
             print_help();
@@ -173,6 +178,8 @@ fn run_interactive() -> i32 {
         let keepalive = state.get_var("DOGE_SUDO_KEEPALIVE") != Some("0");
         sudo_session.authenticate_on_start(keepalive);
     }
+
+    crate::sudo_guard::ensure_setup();
 
     // Refresh the repository metadata, then notify if a newer dogesh is available.
     if state.config.check_updates_on_start {
