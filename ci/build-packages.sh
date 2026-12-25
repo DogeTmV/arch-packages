@@ -18,6 +18,7 @@ elif [[ "$PACKAGES" != "none" ]]; then
   IFS=',' read -r -a selected <<< "$PACKAGES"
 fi
 
+built=()
 for name in "${selected[@]}"; do
   srcdir="$BUILD/$name"
   rm -rf "$srcdir"
@@ -36,11 +37,20 @@ for name in "${selected[@]}"; do
   for pkg in "$srcdir"/*.pkg.tar.zst; do
     [[ -f "$pkg" ]] || continue
     cp -f "$pkg" "$DEST/"
+    built+=("$(basename "$pkg")")
   done
 done
 
 cd "$DEST"
-mapfile -t packages < <(find . -maxdepth 1 -name '*.pkg.tar.zst' -printf '%f\n' | sort)
+# Seed the staging directory with published packages, but only pass the
+# packages built in this run to repo-add. Passing old versions too breaks
+# whenever a new version sorts before the old one (e.g. 0.1.0-10 < 0.1.0-9):
+# adding the new package deletes the old file and a later loop entry fails.
+if (( ${#built[@]} > 0 )); then
+  packages=("${built[@]}")
+else
+  mapfile -t packages < <(find . -maxdepth 1 -name '*.pkg.tar.zst' -printf '%f\n' | sort)
+fi
 if (( ${#packages[@]} == 0 )); then
   echo "No packages available for the repository" >&2
   exit 1
