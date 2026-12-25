@@ -1,0 +1,36 @@
+# Maintainer: DogeTmV
+pkgname=dogesh
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Simple, beginner-friendly Linux shell with fish-like autosuggestions, distro-aware commands, and smart sudo caching'
+arch=('x86_64' 'aarch64')
+url='https://github.com/DogeTmV/arch-packages'
+license=('MIT')
+depends=('gcc-libs' 'glibc' 'sudo')
+makedepends=('rust' 'cargo')
+source=("local-source.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname"
+  cargo fetch --locked
+}
+
+build() {
+  cd "$pkgname"
+  export CARGO_TARGET_DIR=target
+  cargo build --release --locked --offline
+}
+
+check() {
+  cd "$pkgname"
+  export CARGO_TARGET_DIR=target
+  cargo test --locked --offline
+}
+
+package() {
+  cd "$pkgname"
+  install -Dm755 "target/release/$pkgname" "$pkgdir/usr/bin/$pkgname"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

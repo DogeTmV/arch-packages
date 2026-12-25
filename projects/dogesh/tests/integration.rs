@@ -1,0 +1,264 @@
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+fn bin_path() -> &'static str {
+    env!("CARGO_BIN_EXE_dogesh")
+}
+
+fn make_temp_dir(prefix: &str) -> PathBuf {
+    let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let dir =
+        std::env::temp_dir().join(format!("dogesh_it_{prefix}_{}_{}", std::process::id(), id));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn write_exec(dir: &Path, name: &str, body: &str) {
+    let p = dir.join(name);
+    fs::write(&p, body).unwrap();
+    let mut perms = fs::metadata(&p).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&p, perms).unwrap();
+}
+
+fn run_c(cmd: &str, home: &Path, extra_path: Option<&Path>) -> Output {
+    let mut c = Command::new(bin_path());
+    c.args(["-c", cmd]).env("HOME", home);
+    if let Some(p) = extra_path {
+        let cur = std::env::var("PATH").unwrap_or_default();
+        c.env("PATH", format!("{}:{cur}", p.display()));
+    }
+    c.output().unwrap()
+}
+
+#[test]
+fn builtins_and_default_aliases_work() {
+    let home = make_temp_dir("builtins");
+    let sample = home.join("hello.txt");
+    fs::write(&sample, "much wow").unwrap();
+
+    let out = run_c(
+        &format!(
+            "go {}; where; print hello.txt; export FOO=bar; echo $FOO; type go; type delete; type forcedelete; type zip",
+            home.display()
+        ),
+        &home,
+        None,
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stdout.contains(&home.display().to_string()));
+    assert!(stdout.contains("much wow"));
+    assert!(stdout.contains("bar"));
+    assert!(stdout.contains("go is aliased to `cd'"));
+    assert!(stdout.contains("delete is aliased to `rm -ri'"));
+    assert!(stdout.contains("forcedelete is aliased to `rm -rf'"));
+    assert!(stdout.contains("zip is aliased to `zip -r'"));
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn el_prefix_switches_pacman_and_yay_on_arch() {
+    let home = make_temp_dir("arch");
+    let fake_bin = home.join("bin");
+    fs::create_dir_all(&fake_bin).unwrap();
+    write_exec(&fake_bin, "sudo", "#!/bin/sh\necho \"SUDO:$*\"\n");
+    write_exec(&fake_bin, "pacman", "#!/bin/sh\necho \"PACMAN:$*\"\n");
+    write_exec(&fake_bin, "yay", "#!/bin/sh\necho \"YAY:$*\"\n");
+
+    let profile = "\
+distro_name=Arch Linux
+distro_id=arch
+pkg_manager=pacman
+alt_pkg_manager=yay
+cmd.install=sudo pacman -S
+cmd.remove=sudo pacman -R
+cmd.restart=sudo systemctl reboot
+cmd.shutdown=sudo systemctl poweroff
+alt.install=yay -S
+alt.remove=yay -R
+";
+    fs::write(home.join(".dogesh_system"), profile).unwrap();
+
+    let out = run_c(
+        "install python; el install python; remove python; el remove python; restart; shutdown",
+        &home,
+        Some(&fake_bin),
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines,
+        vec![
+            "SUDO:pacman -S python",
+            "YAY:-S python",
+            "SUDO:pacman -R python",
+            "YAY:-R python",
+            "SUDO:systemctl reboot",
+            "SUDO:systemctl poweroff",
+        ]
+    );
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn el_prefix_ignored_when_no_alternate_exists() {
+    let home = make_temp_dir("debian");
+    let fake_bin = home.join("bin");
+    fs::create_dir_all(&fake_bin).unwrap();
+    write_exec(&fake_bin, "sudo", "#!/bin/sh\necho \"SUDO:$*\"\n");
+    write_exec(&fake_bin, "apt", "#!/bin/sh\necho \"APT:$*\"\n");
+
+    let profile = "\
+distro_name=Ubuntu 24.04
+distro_id=ubuntu
+pkg_manager=apt
+cmd.install=sudo apt install
+cmd.remove=sudo apt remove
+";
+    fs::write(home.join(".dogesh_system"), profile).unwrap();
+
+    let out = run_c(
+        "install python; el install python; el remove python",
+        &home,
+        Some(&fake_bin),
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines,
+        vec![
+            "SUDO:apt install python",
+            "SUDO:apt install python",
+            "SUDO:apt remove python",
+        ]
+    );
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn forcedelete_and_auto_sudo_list_and_commands_builtin() {
+    let home = make_temp_dir("helpers");
+    let target = home.join("scratch_dir");
+    fs::create_dir_all(&target).unwrap();
+    fs::write(target.join("a.txt"), "bye").unwrap();
+
+    let fake_bin = home.join("bin");
+    fs::create_dir_all(&fake_bin).unwrap();
+    write_exec(&fake_bin, "sudo", "#!/bin/sh\necho \"SUDO:$*\"\n");
+    write_exec(&fake_bin, "mytool", "#!/bin/sh\necho \"USER:$*\"\n");
+    fs::write(home.join(".dogesh_sudo_cmds"), "mytool\n").unwrap();
+
+    let out = run_c(
+        &format!(
+            "forcedelete {}; mytool hi; nosudo; nosudo mytool; mytool bye; commands",
+            target.display()
+        ),
+        &home,
+        Some(&fake_bin),
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!target.exists());
+    assert!(stdout.contains("SUDO:mytool hi"));
+    assert!(stdout.contains("Removed `mytool` from auto-sudo list."));
+    assert!(stdout.contains("USER:bye"));
+    assert!(stdout.contains("=== Aliases ==="));
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn scripting_if_for_while_and_command_subst() {
+    let home = make_temp_dir("script");
+    let script = r#"
+x=hello
+echo "$(echo $x) world"
+if test 1 -eq 2; then
+    echo bad
+elif test "$x" = "hello"; then
+    echo ok
+else
+    echo nope
+fi
+for item in a b c; do
+    echo -n "$item-"
+done
+echo done
+"#;
+    let out = run_c(script, &home, None);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(stdout, "hello world\nok\na-b-c-done\n");
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn source_builtin_loads_file() {
+    let home = make_temp_dir("source");
+    let rc = home.join("extra.sh");
+    fs::write(&rc, "export GREET=howdy\nalias wave='echo hi'\n").unwrap();
+
+    let out = run_c(
+        &format!("source {}; echo $GREET; wave", rc.display()),
+        &home,
+        None,
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(stdout, "howdy\nhi\n");
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn reports_standard_exit_codes() {
+    let home = make_temp_dir("codes");
+
+    let missing = run_c("definitely_not_a_real_command_xyz", &home, None);
+    assert_eq!(missing.status.code(), Some(127));
+
+    let syntax = run_c("if true; then echo hi", &home, None);
+    assert_eq!(syntax.status.code(), Some(2));
+
+    let exit_custom = run_c("exit 7", &home, None);
+    assert_eq!(exit_custom.status.code(), Some(7));
+
+    let _ = fs::remove_dir_all(&home);
+}

@@ -15,6 +15,13 @@ Source trees kept alongside the package definitions live in `projects/`. The
 inspired the new tools; every successor is original code with no upstream
 assets.
 
+- [`projects/dogesh`](projects/dogesh/README.md) —
+  simple, beginner-friendly Linux shell in Rust with fish-like inline command
+  autosuggestions, first-run distro/package-manager detection (`install`,
+  `remove`, `update`, `upgrade`, `el` alternate prefix, `restart`, `shutdown`),
+  plain-English aliases (`go`, `list`, `print`, `delete`, `forcedelete`, `zip`,
+  `unzip`, and more), and smart once-per-terminal `sudo` caching.
+
 - [`projects/terminal-autocorrect`](projects/terminal-autocorrect/README.md) —
   conservative fish command typo correction with a recent-command cache,
   whole-system command discovery, usage-ranked suggestions, and a fish-native
