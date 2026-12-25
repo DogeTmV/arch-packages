@@ -79,6 +79,7 @@ alias makeexec='chmod +x'
 alias me='whoami'
 alias cls='clear'
 alias now='date "+%Y-%m-%d %H:%M:%S"'
+alias la='flatpak install'
 alias recent='history 20'
 alias config='nano ~/.dogeshrc'
 alias reload='source ~/.dogeshrc'
@@ -360,6 +361,7 @@ fn default_aliases(editor: &str, monitor: &str) -> HashMap<String, String> {
         ("me", "whoami"),
         ("cls", "clear"),
         ("now", "date \"+%Y-%m-%d %H:%M:%S\""),
+        ("la", "flatpak install"),
         ("recent", "history 20"),
         ("reload", "source ~/.dogeshrc"),
     ];

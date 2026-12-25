@@ -71,7 +71,7 @@ fn builtins_and_default_aliases_work() {
 
     let out = run_c(
         &format!(
-            "go {}; where; print hello.txt; export FOO=bar; echo $FOO; type go; type delete; type forcedelete; type zip",
+            "go {}; where; print hello.txt; export FOO=bar; echo $FOO; type go; type delete; type forcedelete; type zip; type la",
             home.display()
         ),
         &home,
@@ -90,6 +90,7 @@ fn builtins_and_default_aliases_work() {
     assert!(stdout.contains("delete is aliased to `rm -ri'"));
     assert!(stdout.contains("forcedelete is aliased to `rm -rf'"));
     assert!(stdout.contains("zip is aliased to `zip -r'"));
+    assert!(stdout.contains("la is aliased to `flatpak install'"));
 
     let _ = fs::remove_dir_all(&home);
 }
