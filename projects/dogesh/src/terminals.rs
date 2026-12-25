@@ -79,8 +79,9 @@ fn configure_all_with(
     // Konsole's built-in fallback profile uses $SHELL too. Make sure the
     // currently selected profile exists in the user's profile directory and
     // explicitly starts DogeSh. If it only exists system-wide (e.g. the distro
-    // default profile), shadow it with a patched user copy.
-    let active = konsole_default_profile(config_home).unwrap_or_else(|| "Default.profile".to_string());
+    // default profile), shadow it with a patched user copy. When no default
+    // is configured, Konsole uses `Shell.profile`, so that is the fallback.
+    let active = konsole_default_profile(config_home).unwrap_or_else(|| "Shell.profile".to_string());
     let active_in_user_dir = konsole_dirs.iter().any(|dir| dir.join(&active).is_file());
     if !active_in_user_dir {
         updates.push(ensure_konsole_default(data_home, system_konsole_dirs, &active, dogesh));
@@ -239,9 +240,9 @@ fn ensure_konsole_default(
     })
 }
 
-/// Reads `DefaultProfile` from `konsolerc` (e.g. `Default.profile`). Returns
+/// Reads `DefaultProfile` from `konsolerc` (e.g. `Shell.profile`). Returns
 /// `None` when there is no setting, in which case Konsole's own default is
-/// `Default.profile`.
+/// `Shell.profile`.
 fn konsole_default_profile(config_home: &Path) -> Option<String> {
     let content = fs::read_to_string(config_home.join("konsolerc")).ok()?;
     let mut section = String::new();
@@ -275,7 +276,7 @@ fn normalize_profile_name(raw: &str) -> String {
         .file_name()
         .and_then(|name| name.to_str())
         .filter(|name| !name.is_empty())
-        .unwrap_or("Default.profile");
+        .unwrap_or("Shell.profile");
     if base.to_ascii_lowercase().ends_with(".profile") {
         base.to_string()
     } else {
@@ -643,7 +644,7 @@ mod tests {
             false,
             "/usr/bin/dogesh",
         );
-        let created = data.join("konsole/Default.profile");
+        let created = data.join("konsole/Shell.profile");
         assert!(results.iter().any(|r| matches!(r, Ok(u) if u.changed && u.path == created)));
         let content = fs::read_to_string(&created).unwrap();
         assert!(content.contains("[General]"), "content: {content}");

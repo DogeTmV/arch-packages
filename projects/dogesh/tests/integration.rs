@@ -639,7 +639,7 @@ fn setshell_creates_terminal_overrides_when_configs_are_missing() {
     assert!(kitty.contains("shell "), "kitty: {kitty}");
     assert!(kitty.contains("dogesh"), "kitty: {kitty}");
 
-    let konsole_profile = home.join(".local/share/konsole/Default.profile");
+    let konsole_profile = home.join(".local/share/konsole/Shell.profile");
     assert!(konsole_profile.is_file(), "stdout: {stdout}");
     let konsole = fs::read_to_string(&konsole_profile).unwrap();
     assert!(konsole.contains("Command="), "konsole: {konsole}");
