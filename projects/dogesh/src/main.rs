@@ -132,10 +132,14 @@ fn run_interactive() -> i32 {
 
     if first_run_system || first_run_rc {
         println!("\x1b[1;36m╭─────────────────────────────────────────────╮\x1b[0m");
-        println!("\x1b[1;36m│\x1b[0m   \x1b[1;33mWelcome to Doge Shell (dogesh)!\x1b[0m           \x1b[1;36m│\x1b[0m");
+        println!(
+            "\x1b[1;36m│\x1b[0m   \x1b[1;33mWelcome to Doge Shell (dogesh)!\x1b[0m           \x1b[1;36m│\x1b[0m"
+        );
         println!("\x1b[1;36m╰─────────────────────────────────────────────╯\x1b[0m");
         println!("{}", state.system.summary_banner());
-        println!("\x1b[90mTips: `commands` lists shortcuts • `explain <cmd>` explains • `fix` suggests fixes\x1b[0m");
+        println!(
+            "\x1b[90mTips: `commands` lists shortcuts • `explain <cmd>` explains • `fix` suggests fixes\x1b[0m"
+        );
         println!();
     }
 
@@ -143,14 +147,15 @@ fn run_interactive() -> i32 {
         state.load_rc_file(&rc, Some(&mut sudo_session));
     }
 
-    crate::self_update::notify_if_available(&state);
-
     // Authenticate sudo once at interactive launch so later commands that truly
     // need root don't interrupt you; normal commands still run as user.
     if state.get_var("DOGE_SUDO_ON_START") != Some("0") {
         let keepalive = state.get_var("DOGE_SUDO_KEEPALIVE") != Some("0");
         sudo_session.authenticate_on_start(keepalive);
     }
+
+    // Refresh the repository metadata, then notify if a newer dogesh is available.
+    crate::self_update::notify_if_available(&state);
 
     let snapshot = Arc::new(RwLock::new(make_snapshot(&state)));
     let helper = DogeHelper::new(Arc::clone(&snapshot));
@@ -204,8 +209,12 @@ fn run_interactive() -> i32 {
 
                 match parse_complete(&line) {
                     Ok(stmts) => {
-                        let status =
-                            eval_statements(&stmts, &mut state, &mut stdout, Some(&mut sudo_session));
+                        let status = eval_statements(
+                            &stmts,
+                            &mut state,
+                            &mut stdout,
+                            Some(&mut sudo_session),
+                        );
                         state.last_status = status;
                     }
                     Err(err) => {

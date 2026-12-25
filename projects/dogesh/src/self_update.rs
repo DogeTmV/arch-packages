@@ -6,18 +6,82 @@ use std::process::{Command, Stdio};
 
 const PACKAGE_NAME: &str = "dogesh";
 
+/// Commands that refresh the package index at startup without prompting
+/// (uses `sudo -n`; the interactive sudo session normally authenticates first).
+fn startup_refresh_steps(pkg_manager: &str) -> Vec<Vec<&'static str>> {
+    match pkg_manager {
+        "pacman" => vec![vec!["sudo", "-n", "pacman", "-Sy", "--noconfirm"]],
+        "apt" => vec![vec!["sudo", "-n", "apt", "update"]],
+        "dnf" => vec![vec!["sudo", "-n", "dnf", "-q", "makecache"]],
+        "zypper" => vec![vec!["sudo", "-n", "zypper", "--non-interactive", "refresh"]],
+        "apk" => vec![vec!["sudo", "-n", "apk", "update"]],
+        _ => Vec::new(),
+    }
+}
+
+/// Refreshes the package manager's repository databases so the startup update
+/// check sees newly published versions. Never prompts for a password or fails
+/// loudly; returns whether the refresh succeeded.
+pub fn refresh_repo(state: &ShellState) -> bool {
+    let Some(manager) = state.system.pkg_manager.as_deref() else {
+        return false;
+    };
+    let steps = startup_refresh_steps(manager);
+    if steps.is_empty() {
+        return false;
+    }
+    let path_var = state.get_var("PATH").unwrap_or("");
+    let mut ok = true;
+    for step in steps {
+        let Some(program) = step.first() else {
+            continue;
+        };
+        let Some(exe) = find_executable_in_path(program, path_var) else {
+            ok = false;
+            break;
+        };
+        let status = Command::new(exe)
+            .args(&step[1..])
+            .current_dir(&state.cwd)
+            .env_clear()
+            .envs(state.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        if !status.map(|s| s.success()).unwrap_or(false) {
+            ok = false;
+            break;
+        }
+    }
+    ok
+}
+
 /// Package-manager commands used to update Doge Shell itself.
 pub fn update_steps(state: &ShellState) -> Vec<Vec<String>> {
     let raw: Vec<&[&str]> = match state.system.pkg_manager.as_deref() {
         Some("pacman") => vec![&["sudo", "pacman", "-Sy", "--needed", PACKAGE_NAME]],
         Some("apt") => vec![
             &["sudo", "apt", "update"],
-            &["sudo", "apt", "install", "--only-upgrade", "-y", PACKAGE_NAME],
+            &[
+                "sudo",
+                "apt",
+                "install",
+                "--only-upgrade",
+                "-y",
+                PACKAGE_NAME,
+            ],
         ],
         Some("dnf") => vec![&["sudo", "dnf", "upgrade", "--refresh", "-y", PACKAGE_NAME]],
         Some("zypper") => vec![
             &["sudo", "zypper", "--non-interactive", "refresh"],
-            &["sudo", "zypper", "--non-interactive", "update", PACKAGE_NAME],
+            &[
+                "sudo",
+                "zypper",
+                "--non-interactive",
+                "update",
+                PACKAGE_NAME,
+            ],
         ],
         Some("apk") => vec![
             &["sudo", "apk", "update"],
@@ -135,6 +199,7 @@ pub fn update_notice(state: &ShellState) -> Option<String> {
 }
 
 pub fn notify_if_available(state: &ShellState) {
+    refresh_repo(state);
     if let Some(msg) = update_notice(state) {
         println!("{msg}");
     }
@@ -213,11 +278,8 @@ mod tests {
 
     fn fake_state(script: &str) -> (ShellState, PathBuf) {
         let id = COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "dogesh_update_unit_{}_{}",
-            std::process::id(),
-            id
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("dogesh_update_unit_{}_{}", std::process::id(), id));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let pacman = dir.join("pacman");
@@ -264,6 +326,35 @@ mod tests {
         assert_eq!(parsed, version_parts("0.1.0-5"));
         assert_eq!(compare_versions("0.1.0-10", "0.1.0-4"), Ordering::Greater);
         assert_eq!(compare_versions("0.1.0-4", "0.1.0-5"), Ordering::Less);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn startup_refreshes_repo_database_before_checking() {
+        let (mut state, dir) = fake_state(
+            "#!/bin/sh\necho \"$*\" >> \"$LOG\"\nif [ \"$1\" = \"-Sy\" ]; then exit 0; fi\nif [ \"$1\" = \"-Q\" ]; then echo 'dogesh 0.1.0-6'; exit 0; fi\nif [ \"$1\" = \"-Si\" ]; then echo 'Version         : 0.1.0-7'; exit 0; fi\nexit 1\n",
+        );
+        let log = dir.join("calls.log");
+        fs::write(
+            dir.join("sudo"),
+            "#!/bin/sh\necho \"sudo $*\" >> \"$LOG\"\nif [ \"$1\" = \"-n\" ]; then shift; fi\nexec \"$@\"\n",
+        )
+        .unwrap();
+        let mut perms = fs::metadata(dir.join("sudo")).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(dir.join("sudo"), perms).unwrap();
+        state
+            .env
+            .insert("LOG".to_string(), log.display().to_string());
+
+        assert!(refresh_repo(&state));
+        let notice = update_notice(&state).expect("expected update notice");
+        assert!(notice.contains("0.1.0-7"));
+        let calls = fs::read_to_string(&log).unwrap();
+        assert!(
+            calls.starts_with("sudo -n pacman -Sy --noconfirm"),
+            "calls: {calls}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
