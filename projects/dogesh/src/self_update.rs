@@ -260,8 +260,18 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+    use std::sync::{Mutex, MutexGuard};
 
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
+    // These tests write executable shell scripts and then run them. Without
+    // serializing, a forked child from another test can inherit the write fd
+    // for a script in this test and make `exec` fail intermittently with
+    // ETXTBSY.
+    static SPAWN_LOCK: Mutex<()> = Mutex::new(());
+
+    fn serial() -> MutexGuard<'static, ()> {
+        SPAWN_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 
     /// Write scripts via a temporary file and rename them into place. Writing
     /// an executable in place while another test thread forks can make `exec`
@@ -303,6 +313,7 @@ mod tests {
 
     #[test]
     fn detects_newer_package_version() {
+        let _guard = serial();
         let (state, dir) = fake_state(
             "#!/bin/sh\n\
              if [ \"$1\" = \"-Q\" ]; then echo 'dogesh 0.1.0-4'; exit 0; fi\n\
@@ -317,6 +328,7 @@ mod tests {
 
     #[test]
     fn ignores_same_or_older_repo_version() {
+        let _guard = serial();
         let (state, dir) = fake_state(
             "#!/bin/sh\n\
              if [ \"$1\" = \"-Q\" ]; then echo 'dogesh 0.1.0-5'; exit 0; fi\n\
@@ -334,6 +346,7 @@ mod tests {
 
     #[test]
     fn startup_refreshes_repo_database_before_checking() {
+        let _guard = serial();
         let (mut state, dir) = fake_state(
             "#!/bin/sh\necho \"$*\" >> \"$LOG\"\nif [ \"$1\" = \"-Sy\" ]; then exit 0; fi\nif [ \"$1\" = \"-Q\" ]; then echo 'dogesh 0.1.0-6'; exit 0; fi\nif [ \"$1\" = \"-Si\" ]; then echo 'Version         : 0.1.0-7'; exit 0; fi\nexit 1\n",
         );
@@ -360,6 +373,7 @@ mod tests {
 
     #[test]
     fn builds_pacman_update_command() {
+        let _guard = serial();
         let (state, dir) = fake_state("#!/bin/sh\nexit 0\n");
         let steps = update_steps(&state);
         assert_eq!(

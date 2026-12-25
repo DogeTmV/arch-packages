@@ -111,6 +111,25 @@ pub fn run(_args: &[String], state: &ShellState, out: &mut dyn Write) -> i32 {
                 "\x1b[90mNo terminal shell override found (Konsole profiles / kitty config are already set or absent).\x1b[0m"
             );
         }
+        // Terminals launched through the desktop session may inherit a stale
+        // SHELL variable until the next login. Update the systemd/D-Bus user
+        // environments too; only do this for a real installed binary so test
+        // runs never point the live session at a temporary build.
+        if exe_str.starts_with("/usr/bin/") {
+            let _ = Command::new("systemctl")
+                .args(["--user", "set-environment", &format!("SHELL={exe_str}")])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            let _ = Command::new("dbus-update-activation-environment")
+                .args(["--systemd", "SHELL"])
+                .env("SHELL", &exe_str)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
     }
 
     // 4. Make fastfetch's Shell line show `DogeSh <version>`.

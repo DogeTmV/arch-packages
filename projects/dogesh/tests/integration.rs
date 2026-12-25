@@ -3,8 +3,17 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
+// Writing fake executables and spawning commands must not overlap across test
+// threads: a forked child can inherit the write fd for a script and make the
+// next `exec` fail intermittently with ETXTBSY.
+static RUN_LOCK: Mutex<()> = Mutex::new(());
+
+fn serial() -> MutexGuard<'static, ()> {
+    RUN_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 fn bin_path() -> &'static str {
     env!("CARGO_BIN_EXE_dogesh")
@@ -27,6 +36,7 @@ fn make_temp_dir(prefix: &str) -> PathBuf {
 }
 
 fn write_exec(dir: &Path, name: &str, body: &str) {
+    let _guard = serial();
     let p = dir.join(name);
     // Atomic replace avoids ETXTBSY when tests run in parallel and another
     // thread forks while a script is still open for writing.
@@ -39,6 +49,7 @@ fn write_exec(dir: &Path, name: &str, body: &str) {
 }
 
 fn run_c(cmd: &str, home: &Path, extra_path: Option<&Path>) -> Output {
+    let _guard = serial();
     let mut c = Command::new(bin_path());
     c.args(["-c", cmd])
         .env("HOME", home)
@@ -602,6 +613,37 @@ fn setshell_changes_login_shell_and_updates_fastfetch_config() {
     assert!(konsole.contains("Command="), "konsole: {konsole}");
     assert!(!konsole.contains("fish"), "konsole: {konsole}");
     assert!(konsole.contains("/dogesh"), "konsole: {konsole}");
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn setshell_creates_terminal_overrides_when_configs_are_missing() {
+    let home = make_temp_dir("setshell_missing");
+    let fake_bin = home.join("bin");
+    fs::create_dir_all(&fake_bin).unwrap();
+    write_exec(&fake_bin, "sudo", "#!/bin/sh\necho \"SUDO:$*\"\n");
+    write_exec(&fake_bin, "kitty", "#!/bin/sh\n");
+
+    let out = run_c("/setshell", &home, Some(&fake_bin));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let kitty_conf = home.join(".config/kitty/kitty.conf");
+    assert!(kitty_conf.is_file(), "stdout: {stdout}");
+    let kitty = fs::read_to_string(&kitty_conf).unwrap();
+    assert!(kitty.contains("shell "), "kitty: {kitty}");
+    assert!(kitty.contains("dogesh"), "kitty: {kitty}");
+
+    let konsole_profile = home.join(".local/share/konsole/Default.profile");
+    assert!(konsole_profile.is_file(), "stdout: {stdout}");
+    let konsole = fs::read_to_string(&konsole_profile).unwrap();
+    assert!(konsole.contains("Command="), "konsole: {konsole}");
+    assert!(konsole.contains("dogesh"), "konsole: {konsole}");
 
     let _ = fs::remove_dir_all(&home);
 }
