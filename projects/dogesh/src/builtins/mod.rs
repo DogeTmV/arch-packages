@@ -1,6 +1,7 @@
 pub mod alias;
 pub mod cd;
 pub mod commands;
+pub mod config_cmd;
 pub mod echo;
 pub mod exit;
 pub mod explain;
@@ -9,6 +10,7 @@ pub mod fix;
 pub mod history;
 pub mod nosudo;
 pub mod pwd;
+pub mod setshell;
 pub mod source;
 pub mod type_cmd;
 
@@ -16,8 +18,8 @@ use crate::shell::ShellState;
 use std::io::Write;
 
 pub const BUILTIN_NAMES: &[&str] = &[
-    "/update", "alias", "cd", "commands", "echo", "exit", "explain", "export", "fix", "history",
-    "nosudo", "pwd", "source", "type",
+    "/config", "/setshell", "/update", "alias", "cd", "commands", "echo", "exit", "explain",
+    "export", "fix", "history", "nosudo", "pwd", "source", "type",
 ];
 
 pub const KEYWORDS: &[&str] = &[
@@ -37,6 +39,8 @@ pub fn run_builtin(
     out: &mut dyn Write,
 ) -> Option<i32> {
     let status = match name {
+        "/config" => config_cmd::run(args, state, out),
+        "/setshell" => setshell::run(args, state, out),
         "/update" => crate::self_update::run(state, out),
         "cd" => cd::run(args, state, out),
         "commands" => commands::run(args, state, out),

@@ -1,8 +1,10 @@
 mod ast;
 mod builtins;
+mod config;
 mod error;
 mod executor;
 mod expander;
+mod fastfetch;
 mod lexer;
 mod line_editor;
 mod parser;
@@ -11,6 +13,7 @@ mod self_update;
 mod shell;
 mod sudo_session;
 mod sys_detect;
+mod version;
 
 use crate::executor::eval_statements;
 use crate::line_editor::{DogeHelper, SuggestSnapshot};
@@ -42,6 +45,10 @@ fn main() -> ExitCode {
                 }
             }
             println!("{}", profile.summary_banner());
+            ExitCode::SUCCESS
+        }
+        Some("-v") | Some("--version") => {
+            println!("{}", crate::version::display_version());
             ExitCode::SUCCESS
         }
         Some("-h") | Some("--help") => {
@@ -125,6 +132,22 @@ fn run_interactive() -> i32 {
     let mut state = ShellState::new(true, system);
     let mut sudo_session = SudoSession::new();
 
+    if let Some(home) = state.home_dir() {
+        let _ = state.config.ensure_file(&config::DogeConfig::path_in(&home));
+    }
+
+    // Show the current version and the fastfetch summary first on launch.
+    if state.config.show_version_on_start {
+        println!(
+            "\x1b[1;36m{}\x1b[0m",
+            crate::version::display_version()
+        );
+    }
+    if state.config.fastfetch_on_start {
+        crate::fastfetch::run_on_start(&state);
+    }
+    println!();
+
     let first_run_rc = state
         .dogeshrc_path()
         .map(|p| ShellState::ensure_default_rc(&p))
@@ -151,7 +174,9 @@ fn run_interactive() -> i32 {
     }
 
     // Refresh the repository metadata, then notify if a newer dogesh is available.
-    crate::self_update::notify_if_available(&state);
+    if state.config.check_updates_on_start {
+        crate::self_update::notify_if_available(&state);
+    }
 
     let snapshot = Arc::new(RwLock::new(make_snapshot(&state)));
     let helper = DogeHelper::new(Arc::clone(&snapshot));
@@ -278,6 +303,12 @@ USAGE:
     dogesh -c <cmd>     Execute a single command string
     dogesh <file>       Execute a script file
     dogesh --detect     Re-detect your distro and package managers
-    dogesh --help       Show this help message"
+    dogesh --version    Show the DogeSh version
+    dogesh --help       Show this help message
+
+Interactive helpers:
+    /config             View or edit Doge Shell settings
+    /setshell           Set DogeSh as your default shell and fix fastfetch
+    /update             Update Doge Shell itself"
     );
 }

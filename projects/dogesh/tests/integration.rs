@@ -10,6 +10,13 @@ fn bin_path() -> &'static str {
     env!("CARGO_BIN_EXE_dogesh")
 }
 
+fn full_version() -> String {
+    match option_env!("DOGE_PKGREL") {
+        Some(pkgrel) if !pkgrel.is_empty() => format!("{}-{pkgrel}", env!("CARGO_PKG_VERSION")),
+        _ => env!("CARGO_PKG_VERSION").to_string(),
+    }
+}
+
 fn make_temp_dir(prefix: &str) -> PathBuf {
     let id = COUNTER.fetch_add(1, Ordering::Relaxed);
     let dir =
@@ -29,7 +36,10 @@ fn write_exec(dir: &Path, name: &str, body: &str) {
 
 fn run_c(cmd: &str, home: &Path, extra_path: Option<&Path>) -> Output {
     let mut c = Command::new(bin_path());
-    c.args(["-c", cmd]).env("HOME", home);
+    c.args(["-c", cmd])
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("XDG_CACHE_HOME", home.join(".cache"));
     if let Some(p) = extra_path {
         let cur = std::env::var("PATH").unwrap_or_default();
         c.env("PATH", format!("{}:{cur}", p.display()));
@@ -479,4 +489,88 @@ cmd.remove=sudo pacman -R
     assert!(stdout.contains("Updates Doge Shell itself"));
 
     let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn config_builtin_views_and_edits_settings() {
+    let home = make_temp_dir("config_cmd");
+
+    let out = run_c(
+        "/config set fastfetch_on_start false; /config get fastfetch_on_start; \
+         /config set prompt 'doge> '; /config get prompt; /config reset fastfetch_on_start; \
+         /config get fastfetch_on_start; /config",
+        &home,
+        None,
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stdout.contains("fastfetch_on_start=false"), "stdout: {stdout}");
+    assert!(stdout.contains("prompt=doge> \n"), "stdout: {stdout}");
+    assert!(stdout.contains("fastfetch_on_start=true"), "stdout: {stdout}");
+    assert!(stdout.contains("Doge Shell settings"));
+
+    let settings = fs::read_to_string(home.join(".dogesh_config")).unwrap();
+    assert!(settings.contains("fastfetch_on_start=true"));
+    assert!(settings.contains("prompt=doge> "));
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn setshell_changes_login_shell_and_updates_fastfetch_config() {
+    let home = make_temp_dir("setshell");
+    let fake_bin = home.join("bin");
+    fs::create_dir_all(&fake_bin).unwrap();
+    write_exec(&fake_bin, "sudo", "#!/bin/sh\necho \"SUDO:$*\"\n");
+
+    let ff_dir = home.join(".config/fastfetch");
+    fs::create_dir_all(&ff_dir).unwrap();
+    let ff_config = ff_dir.join("config.jsonc");
+    fs::write(
+        &ff_config,
+        "{\n  // keep this comment\n  \"modules\": [\"os\", \"shell\", \"memory\"]\n}\n",
+    )
+    .unwrap();
+
+    let out = run_c("/setshell; explain /setshell", &home, Some(&fake_bin));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stdout.contains("SUDO:sh -c"), "stdout: {stdout}");
+    assert!(stdout.contains("/etc/shells"), "stdout: {stdout}");
+    assert!(stdout.contains("SUDO:chsh -s"), "stdout: {stdout}");
+    assert!(stdout.contains("Default shell set to DogeSh"), "stdout: {stdout}");
+    assert!(
+        stdout.contains(&format!("DogeSh {}", full_version())),
+        "stdout: {stdout}"
+    );
+    assert!(stdout.contains("Sets DogeSh (/usr/bin/dogesh) as your default login shell"));
+
+    let patched = fs::read_to_string(&ff_config).unwrap();
+    assert!(patched.contains("// keep this comment"), "patched: {patched}");
+    assert!(
+        patched.contains(&format!("\"format\": \"DogeSh {}\"", full_version())),
+        "patched: {patched}"
+    );
+    assert!(!patched.contains("\"os\", \"shell\""), "patched: {patched}");
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn version_flag_prints_dogesh_version() {
+    let out = Command::new(bin_path()).arg("--version").output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success());
+    assert!(
+        stdout.starts_with(&format!("DogeSh {}", full_version())),
+        "stdout: {stdout}"
+    );
 }

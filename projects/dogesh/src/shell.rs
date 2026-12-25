@@ -1,6 +1,6 @@
+use crate::config::DogeConfig;
 use crate::executor::eval_statements;
 use crate::parser::parse_complete;
-use crate::prompt::{DEFAULT_PROMPT, DEFAULT_PS2};
 use crate::sudo_session::SudoSession;
 use crate::sys_detect::{SystemProfile, find_executable_in_path};
 use std::collections::{BTreeSet, HashMap};
@@ -107,6 +107,7 @@ pub struct ShellState {
     pub should_exit: Option<i32>,
     pub interactive: bool,
     pub system: SystemProfile,
+    pub config: DogeConfig,
 }
 
 impl ShellState {
@@ -124,12 +125,26 @@ impl ShellState {
             + 1;
         env_map.insert("SHLVL".to_string(), shlvl.to_string());
 
+        let config = env_map
+            .get("HOME")
+            .map(|h| DogeConfig::load(&DogeConfig::path_in(&PathBuf::from(h))))
+            .unwrap_or_default();
+
         env_map
             .entry("DOGE_PROMPT".to_string())
-            .or_insert_with(|| DEFAULT_PROMPT.to_string());
+            .or_insert_with(|| config.prompt.clone());
         env_map
             .entry("DOGE_PS2".to_string())
-            .or_insert_with(|| DEFAULT_PS2.to_string());
+            .or_insert_with(|| config.ps2.clone());
+        env_map
+            .entry("DOGE_SUDO_ON_START".to_string())
+            .or_insert_with(|| bool_env(config.sudo_on_start));
+        env_map
+            .entry("DOGE_SUDO_KEEPALIVE".to_string())
+            .or_insert_with(|| bool_env(config.sudo_keepalive));
+        env_map
+            .entry("DOGE_AUTO_SUDO".to_string())
+            .or_insert_with(|| bool_env(config.auto_sudo));
 
         let path_var = env_map.get("PATH").map(String::as_str).unwrap_or("");
         let editor = env_map
@@ -163,6 +178,7 @@ impl ShellState {
             should_exit: None,
             interactive,
             system,
+            config,
         }
     }
 
@@ -181,6 +197,7 @@ impl ShellState {
             should_exit: None,
             interactive: false,
             system: SystemProfile::default(),
+            config: DogeConfig::default(),
         }
     }
 
@@ -270,6 +287,10 @@ impl ShellState {
             }
         }
     }
+}
+
+fn bool_env(value: bool) -> String {
+    if value { "1" } else { "0" }.to_string()
 }
 
 fn default_aliases(editor: &str, monitor: &str) -> HashMap<String, String> {

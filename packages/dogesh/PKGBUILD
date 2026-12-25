@@ -1,12 +1,13 @@
 # Maintainer: DogeTmV
 pkgname=dogesh
 pkgver=0.1.0
-pkgrel=7
+pkgrel=8
 pkgdesc='Simple, beginner-friendly Linux shell with fish-like autosuggestions, distro-aware commands, and smart sudo caching'
 arch=('x86_64' 'aarch64')
 url='https://github.com/DogeTmV/arch-packages'
 license=('MIT')
 depends=('gcc-libs' 'glibc' 'sudo')
+optdepends=('fastfetch: show system info when Doge Shell starts')
 makedepends=('rust')
 source=("local-source.tar.gz")
 sha256sums=('SKIP')
@@ -19,12 +20,14 @@ prepare() {
 build() {
   cd "$pkgname"
   export CARGO_TARGET_DIR=target
+  export DOGE_PKGREL="$pkgrel"
   cargo build --release --locked --offline
 }
 
 check() {
   cd "$pkgname"
   export CARGO_TARGET_DIR=target
+  export DOGE_PKGREL="$pkgrel"
   cargo test --locked --offline
 }
 

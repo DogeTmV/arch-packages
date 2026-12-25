@@ -122,6 +122,8 @@ fn builtin_description(name: &str) -> Option<&'static str> {
         "explain" => "Explains what a command does in plain English.",
         "fix" => "Analyzes a failed or misspelled command, explains why it failed, and suggests a fix.",
         "/update" => "Updates Doge Shell itself to the latest published package, then reminds you to restart the shell.",
+        "/setshell" => "Sets DogeSh (/usr/bin/dogesh) as your default login shell and configures fastfetch to display DogeSh and its version.",
+        "/config" => "Views, edits, resets, or reloads Doge Shell settings stored in ~/.dogesh_config (startup banner, fastfetch, version, sudo behavior, prompt).",
 
         // Navigation & files
         "list" => "Lists the files and folders inside the current directory.",

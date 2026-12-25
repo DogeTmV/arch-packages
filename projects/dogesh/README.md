@@ -9,6 +9,9 @@ A simple, beginner-friendly Linux shell written in Rust with fish-like inline co
 - **`explain <cmd>`** — plain-English explanation of built-ins, aliases, distro commands (including `el` alternates), and external programs.
 - **`fix [cmd]`** — smart local troubleshooter that automatically analyzes your last failed command when run bare (or replaces it with a different command you type after `fix`), detects package misspellings against your real package DB (e.g. `fix install pthon` → suggests `install python`), suggests `forcedelete` for blocked `delete` commands, and catches command typos (`fix lits` → `list`).
 - **`/update`** — updates Doge Shell itself through your package manager; every interactive launch refreshes your package repository, checks for a newer published version, and shows a notification with the `/update` option.
+- **`/setshell`** — sets `dogesh` as your default login shell (adds it to `/etc/shells` and runs `chsh`) and updates your fastfetch config so its Shell line displays `DogeSh <version>`.
+- **`/config`** — views and edits Doge Shell settings in `~/.dogesh_config` (startup fastfetch, version display, update checks, sudo options, prompt, PS2). Use `/config set <key> <value>` or `/config edit`.
+- **Fastfetch & version on launch** — every interactive startup prints `DogeSh <version>` and runs fastfetch first (both configurable through `/config`).
 - **First-run system detection** — reads `/etc/os-release` and probes installed package managers (`apt`, `dnf`, `pacman`, `yay`/`paru`, `zypper`, `apk`, `xbps`), storing mappings in `~/.dogesh_system`.
 - **Universal package & power commands** with optional `el` alternate prefix. Any command may be prefixed with `el`; the prefix is ignored unless that command has an alternate variation:
   - `install <pkg>` (`el install` → `yay -S` on Arch; plain `install` when no alternate exists)
@@ -34,8 +37,26 @@ A simple, beginner-friendly Linux shell written in Rust with fish-like inline co
 dogesh              # start an interactive shell
 dogesh -c <cmd>     # run a single command string
 dogesh <file>       # run a script file
-dogesh --detect     # re-detect your distro and package managers
+dogesh --help       # show usage and interactive helpers
+dogesh --version    # show DogeSh version
 ```
+
+## Configuration
+
+Doge Shell stores its editable settings in `~/.dogesh_config`:
+
+| Setting | Default | Purpose |
+| :--- | :--- | :--- |
+| `fastfetch_on_start` | `true` | Run fastfetch first when an interactive shell starts |
+| `show_version_on_start` | `true` | Print the current `DogeSh` version on launch |
+| `check_updates_on_start` | `true` | Refresh repositories and check for updates on launch |
+| `sudo_on_start` | `true` | Ask for sudo once at startup |
+| `sudo_keepalive` | `true` | Keep the sudo session alive |
+| `auto_sudo` | `true` | Retry permission-denied commands with sudo |
+| `prompt` | colored `\u@\h \w \s` | Prompt template |
+| `ps2` | `…` | Continuation prompt |
+
+Manage it from the shell with `/config`, `/config set <key> <value>`, `/config get <key>`, `/config reset [key]`, `/config reload`, or `/config edit`. If fastfetch is installed, it is configured to show `DogeSh <version>` in its Shell line; run `/setshell` to set DogeSh as your login shell and update your fastfetch config.
 
 ## Configuration Environment Variables
 
