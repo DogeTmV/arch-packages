@@ -1,8 +1,10 @@
 use crate::fastfetch;
 use crate::shell::ShellState;
+use crate::terminals;
 use crate::version::{SHELL_NAME, display_version};
 use std::env;
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 const SHELLS_FILE: &str = "/etc/shells";
@@ -75,7 +77,43 @@ pub fn run(_args: &[String], state: &ShellState, out: &mut dyn Write) -> i32 {
         return 1;
     }
 
-    // 3. Make fastfetch's Shell line show `DogeSh <version>`.
+    // 3. Make terminal emulators that hardcode a shell (e.g. Konsole profiles
+    //    or kitty's `shell` option) launch DogeSh instead of the old shell.
+    if let Some(home) = state.home_dir() {
+        let config_home = xdg_dir(state, "XDG_CONFIG_HOME", &home.join(".config"));
+        let data_home = xdg_dir(state, "XDG_DATA_HOME", &home.join(".local/share"));
+        let mut changed_any = false;
+        for result in terminals::configure_all(&home, &config_home, &data_home, &exe_str) {
+            match result {
+                Ok(update) if update.changed => {
+                    changed_any = true;
+                    let _ = writeln!(
+                        out,
+                        "\x1b[90m{} config updated ({})\x1b[0m",
+                        update.terminal,
+                        update.path.display()
+                    );
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    let _ = writeln!(
+                        out,
+                        "\x1b[33mWarning:\x1b[0m couldn't update terminal config: {err}"
+                    );
+                }
+            }
+        }
+        if !changed_any
+            && !config_home.join("kitty").join("kitty.conf").is_file()
+        {
+            let _ = writeln!(
+                out,
+                "\x1b[90mNo terminal shell override found (Konsole profiles / kitty config are already set or absent).\x1b[0m"
+            );
+        }
+    }
+
+    // 4. Make fastfetch's Shell line show `DogeSh <version>`.
     match fastfetch::install_persistent_config(state) {
         Ok(path) => {
             let _ = writeln!(
@@ -103,9 +141,17 @@ pub fn run(_args: &[String], state: &ShellState, out: &mut dyn Write) -> i32 {
     );
     let _ = writeln!(
         out,
-        "Log out and sign back in for the new default shell to take effect."
+        "Log out and sign back in for the new login shell everywhere, or open a new terminal window/tab to test DogeSh now."
     );
     0
+}
+
+fn xdg_dir(state: &ShellState, key: &str, fallback: &std::path::Path) -> PathBuf {
+    state
+        .get_var(key)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| fallback.to_path_buf())
 }
 
 fn current_username() -> Option<String> {

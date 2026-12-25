@@ -28,10 +28,14 @@ fn make_temp_dir(prefix: &str) -> PathBuf {
 
 fn write_exec(dir: &Path, name: &str, body: &str) {
     let p = dir.join(name);
-    fs::write(&p, body).unwrap();
-    let mut perms = fs::metadata(&p).unwrap().permissions();
+    // Atomic replace avoids ETXTBSY when tests run in parallel and another
+    // thread forks while a script is still open for writing.
+    let tmp = dir.join(format!(".{name}.tmp.{}", std::process::id()));
+    fs::write(&tmp, body).unwrap();
+    let mut perms = fs::metadata(&tmp).unwrap().permissions();
     perms.set_mode(0o755);
-    fs::set_permissions(&p, perms).unwrap();
+    fs::set_permissions(&tmp, perms).unwrap();
+    fs::rename(&tmp, &p).unwrap();
 }
 
 fn run_c(cmd: &str, home: &Path, extra_path: Option<&Path>) -> Output {
@@ -39,6 +43,7 @@ fn run_c(cmd: &str, home: &Path, extra_path: Option<&Path>) -> Output {
     c.args(["-c", cmd])
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("XDG_DATA_HOME", home.join(".local/share"))
         .env("XDG_CACHE_HOME", home.join(".cache"));
     if let Some(p) = extra_path {
         let cur = std::env::var("PATH").unwrap_or_default();
@@ -536,6 +541,22 @@ fn setshell_changes_login_shell_and_updates_fastfetch_config() {
     )
     .unwrap();
 
+    let kitty_dir = home.join(".config/kitty");
+    fs::create_dir_all(&kitty_dir).unwrap();
+    let kitty_conf = kitty_dir.join("kitty.conf");
+    fs::write(&kitty_conf, "shell fish\ninclude rice-shell.conf\n").unwrap();
+    fs::write(kitty_dir.join("rice-shell.conf"), "# DarkShadow's Shell\nshell /usr/bin/fish\n")
+        .unwrap();
+
+    let konsole_dir = home.join(".local/share/konsole");
+    fs::create_dir_all(&konsole_dir).unwrap();
+    let profile = konsole_dir.join("Default.profile");
+    fs::write(
+        &profile,
+        "[General]\nName=Default\nCommand=/usr/bin/fish\n",
+    )
+    .unwrap();
+
     let out = run_c("/setshell; explain /setshell", &home, Some(&fake_bin));
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
@@ -547,6 +568,8 @@ fn setshell_changes_login_shell_and_updates_fastfetch_config() {
     assert!(stdout.contains("/etc/shells"), "stdout: {stdout}");
     assert!(stdout.contains("SUDO:chsh -s"), "stdout: {stdout}");
     assert!(stdout.contains("Default shell set to DogeSh"), "stdout: {stdout}");
+    assert!(stdout.contains("kitty config updated"), "stdout: {stdout}");
+    assert!(stdout.contains("konsole config updated"), "stdout: {stdout}");
     assert!(
         stdout.contains(&format!("DogeSh {}", full_version())),
         "stdout: {stdout}"
@@ -560,6 +583,25 @@ fn setshell_changes_login_shell_and_updates_fastfetch_config() {
         "patched: {patched}"
     );
     assert!(!patched.contains("\"os\", \"shell\""), "patched: {patched}");
+
+    let kitty = fs::read_to_string(&kitty_conf).unwrap();
+    let last_shell = kitty
+        .lines()
+        .rev()
+        .find(|line| line.trim_start().starts_with("shell "))
+        .unwrap()
+        .trim();
+    assert!(last_shell.ends_with("/dogesh"), "kitty: {kitty}");
+    let shell_lines = kitty
+        .lines()
+        .filter(|line| line.trim_start().starts_with("shell "))
+        .count();
+    assert_eq!(shell_lines, 2, "kitty: {kitty}");
+
+    let konsole = fs::read_to_string(&profile).unwrap();
+    assert!(konsole.contains("Command="), "konsole: {konsole}");
+    assert!(!konsole.contains("fish"), "konsole: {konsole}");
+    assert!(konsole.contains("/dogesh"), "konsole: {konsole}");
 
     let _ = fs::remove_dir_all(&home);
 }

@@ -13,6 +13,7 @@ mod self_update;
 mod shell;
 mod sudo_session;
 mod sys_detect;
+mod terminals;
 mod version;
 
 use crate::executor::eval_statements;

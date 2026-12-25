@@ -258,10 +258,26 @@ mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    /// Write scripts via a temporary file and rename them into place. Writing
+    /// an executable in place while another test thread forks can make `exec`
+    /// fail intermittently with ETXTBSY.
+    fn write_exec_atomic(path: &Path, body: &str) {
+        let tmp = path.with_file_name(format!(
+            ".{}.tmp.{}",
+            path.file_name().and_then(|n| n.to_str()).unwrap_or("script"),
+            std::process::id()
+        ));
+        fs::write(&tmp, body).unwrap();
+        let mut perms = fs::metadata(&tmp).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&tmp, perms).unwrap();
+        fs::rename(&tmp, path).unwrap();
+    }
 
     fn fake_state(script: &str) -> (ShellState, PathBuf) {
         let id = COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
@@ -273,10 +289,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let pacman = dir.join("pacman");
-        fs::write(&pacman, script).unwrap();
-        let mut perms = fs::metadata(&pacman).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&pacman, perms).unwrap();
+        write_exec_atomic(&pacman, script);
 
         let mut state = ShellState::new_bare();
         state.env.insert(
@@ -329,10 +342,7 @@ mod tests {
             "#!/bin/sh\necho \"sudo $*\" >> \"$LOG\"\nif [ \"$1\" = \"-n\" ]; then shift; fi\nshift\nexec \"{}/pacman\" \"$@\"\n",
             dir.display()
         );
-        fs::write(dir.join("sudo"), sudo).unwrap();
-        let mut perms = fs::metadata(dir.join("sudo")).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(dir.join("sudo"), perms).unwrap();
+        write_exec_atomic(&dir.join("sudo"), &sudo);
         state
             .env
             .insert("LOG".to_string(), log.display().to_string());
