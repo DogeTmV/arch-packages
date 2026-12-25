@@ -125,6 +125,7 @@ fn eval_pipeline(
 ) -> i32 {
     let mut prev_stdout: Vec<u8> = Vec::new();
     let mut last_status = 0;
+    let mut failed: Option<(String, String)> = None;
 
     for (idx, cmd) in stages.iter().enumerate() {
         let is_first = idx == 0;
@@ -155,6 +156,7 @@ fn eval_pipeline(
             continue;
         }
 
+        let stage_raw = args.join(" ");
         let resolved = resolve_command_prefix(args, state);
         if resolved.is_empty() {
             continue;
@@ -165,6 +167,9 @@ fn eval_pipeline(
         let mut stage_out = Vec::new();
         if let Some(status) = run_builtin(&name, &rest, state, &mut stage_out) {
             last_status = status;
+            if status != 0 && name != "fix" {
+                failed = Some((stage_raw, String::new()));
+            }
             if is_last {
                 let _ = out.write_all(&stage_out);
                 let _ = out.flush();
@@ -183,6 +188,9 @@ fn eval_pipeline(
         match run_external_piped(&name, &rest, &expanded_assigns, state, stdin_data, !is_last) {
             Ok((status, bytes)) => {
                 last_status = status;
+                if status != 0 {
+                    failed = Some((stage_raw, String::new()));
+                }
                 if !is_last {
                     prev_stdout = bytes;
                 }
@@ -190,9 +198,19 @@ fn eval_pipeline(
             Err((status, msg)) => {
                 eprintln!("{msg}");
                 last_status = status;
+                if name != "fix" {
+                    failed = Some((stage_raw, msg));
+                }
                 prev_stdout.clear();
             }
         }
+    }
+
+    if last_status != 0
+        && let Some((cmd, err)) = failed
+    {
+        state.last_cmd = cmd;
+        state.last_stderr = err;
     }
 
     last_status
@@ -234,7 +252,6 @@ fn eval_simple(
     }
 
     let raw_cmd_line = args.join(" ");
-    let is_fix_cmd = args[0] == "fix";
     let resolved = resolve_command_prefix(args, state);
     if resolved.is_empty() {
         return 0;
@@ -242,10 +259,12 @@ fn eval_simple(
 
     let name = resolved[0].clone();
     let rest = resolved[1..].to_vec();
+    let is_fix_cmd = name == "fix";
 
     if let Some(status) = run_builtin(&name, &rest, state, out) {
         if !is_fix_cmd && status != 0 {
             state.last_cmd = raw_cmd_line;
+            state.last_stderr.clear();
         }
         return status;
     }
@@ -264,7 +283,8 @@ fn eval_simple(
 }
 
 /// Applies:
-/// 1. `el` alternate modifier (falls back to ignoring `el` if no alternate exists).
+/// 1. `el` alternate modifier: ignored (stripped) for commands without an
+///    alternate; uses the alternate when one exists.
 /// 2. Distro-detected friendly commands (`install`, `remove`, `update`, `upgrade`, `search`, `info`, `cleanup`, `installed`, `restart`, `shutdown`).
 /// 3. User/default aliases (`print` -> `cat`, `list` -> `ls`, `go` -> `cd`, `delete` -> `rm -ri`, `forcedelete` -> `rm -rf`, `zip` -> `zip -r`, `grep` -> `grep --color=auto`, etc.) with cycle guard.
 pub fn resolve_command_prefix(mut args: Vec<String>, state: &ShellState) -> Vec<String> {
@@ -272,8 +292,11 @@ pub fn resolve_command_prefix(mut args: Vec<String>, state: &ShellState) -> Vec<
         return args;
     }
 
+    // Strip any leading `el` modifiers. They only change behavior when the
+    // following command actually has an alternate variation; otherwise the
+    // prefix is ignored and the command runs normally.
     let mut use_alt = false;
-    if args[0] == "el" && args.len() >= 2 {
+    while args.len() >= 2 && args[0] == "el" {
         use_alt = true;
         args.remove(0);
     }
@@ -430,7 +453,7 @@ fn spawn_external(
         && !never_auto_sudo(name);
 
     if !can_auto_retry {
-        return (run_external_direct(name, args, temp_assigns, state), String::new());
+        return run_external_with_stderr_tee(name, args, temp_assigns, state);
     }
 
     let (status, stderr_tail) = run_external_with_stderr_tee(name, args, temp_assigns, state);

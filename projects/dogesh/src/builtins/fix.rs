@@ -1,7 +1,7 @@
 use crate::builtins::{BUILTIN_NAMES, KEYWORDS};
 use crate::shell::ShellState;
 use crate::sudo_session::looks_like_permission_denied;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::process::Command;
@@ -245,15 +245,17 @@ fn is_known_command(name: &str, state: &ShellState) -> bool {
 }
 
 fn suggest_commands(target: &str, state: &ShellState) -> Vec<String> {
-    let mut candidates = BTreeSet::new();
+    // Prefer Doge Shell's own commands and aliases when edit distance ties
+    // with an unrelated binary on PATH (e.g. `lits` -> `list`, not `bits`).
+    let mut candidates: BTreeMap<String, u8> = BTreeMap::new();
     for &b in BUILTIN_NAMES {
-        candidates.insert(b.to_string());
+        candidates.insert(b.to_string(), 0);
     }
     for k in state.aliases.keys() {
-        candidates.insert(k.clone());
+        candidates.entry(k.clone()).or_insert(0);
     }
     for k in state.system.commands.keys() {
-        candidates.insert(k.clone());
+        candidates.entry(k.clone()).or_insert(0);
     }
     for dir in state.get_var("PATH").unwrap_or("").split(':') {
         if dir.is_empty() {
@@ -266,11 +268,26 @@ fn suggest_commands(target: &str, state: &ShellState) -> Vec<String> {
             if let Some(name) = entry.file_name().to_str()
                 && name.len().abs_diff(target.len()) <= 2
             {
-                candidates.insert(name.to_string());
+                candidates.entry(name.to_string()).or_insert(1);
             }
         }
     }
-    top_matches(target, candidates.into_iter(), 2, 5)
+
+    let target_lower = target.to_ascii_lowercase();
+    let mut scored: Vec<(usize, u8, String)> = candidates
+        .into_iter()
+        .filter_map(|(cand, priority)| {
+            let d = levenshtein(&target_lower, &cand.to_ascii_lowercase());
+            (d <= 2).then_some((d, priority, cand))
+        })
+        .collect();
+    scored.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    scored.dedup_by(|a, b| a.2 == b.2);
+    scored.into_iter().take(5).map(|(_, _, s)| s).collect()
 }
 
 fn suggest_packages(state: &ShellState, action: &str, target: &str) -> Vec<String> {

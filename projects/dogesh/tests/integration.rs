@@ -324,3 +324,129 @@ alt.remove=yay -R
 
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn el_prefix_is_ignored_for_commands_without_alternates() {
+    let home = make_temp_dir("el_ignored");
+    let fake_bin = home.join("bin");
+    fs::create_dir_all(&fake_bin).unwrap();
+    write_exec(&fake_bin, "sudo", "#!/bin/sh\necho \"SUDO:$*\"\n");
+    write_exec(&fake_bin, "pacman", "#!/bin/sh\necho \"PACMAN:$*\"\n");
+    write_exec(&fake_bin, "yay", "#!/bin/sh\necho \"YAY:$*\"\n");
+    write_exec(&fake_bin, "sayhi", "#!/bin/sh\necho SAYHI\n");
+    fs::write(home.join("sample.txt"), "wow\n").unwrap();
+
+    let profile = "\
+distro_name=Arch Linux
+distro_id=arch
+pkg_manager=pacman
+alt_pkg_manager=yay
+cmd.install=sudo pacman -S
+cmd.remove=sudo pacman -R
+cmd.restart=sudo systemctl reboot
+alt.install=yay -S
+";
+    fs::write(home.join(".dogesh_system"), profile).unwrap();
+
+    let out = run_c(
+        &format!(
+            "el go {}; el print sample.txt; el where; el echo hello; el sayhi; \
+             el remove python; el restart; el el install python",
+            home.display()
+        ),
+        &home,
+        Some(&fake_bin),
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines,
+        vec![
+            "wow",
+            &home.display().to_string(),
+            "hello",
+            "SAYHI",
+            "SUDO:pacman -R python",
+            "SUDO:systemctl reboot",
+            "YAY:-S python",
+        ]
+    );
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn fix_uses_last_failed_command_unless_overridden() {
+    let home = make_temp_dir("fix_auto");
+    let fake_bin = home.join("bin");
+    fs::create_dir_all(&fake_bin).unwrap();
+    write_exec(
+        &fake_bin,
+        "pacman",
+        "#!/bin/sh\nif [ \"$1\" = \"-Ssq\" ]; then printf 'python\\nperl\\npatch\\n'; fi\n",
+    );
+
+    let profile = "\
+distro_name=Arch Linux
+distro_id=arch
+pkg_manager=pacman
+alt_pkg_manager=yay
+cmd.install=sudo pacman -S
+cmd.remove=sudo pacman -R
+alt.install=yay -S
+alt.remove=yay -R
+";
+    fs::write(home.join(".dogesh_system"), profile).unwrap();
+
+    // Bare `fix` analyzes the previous failed command.
+    let out = run_c("lits; fix", &home, Some(&fake_bin));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success());
+    assert!(stdout.contains("`lits` isn't a recognized command."));
+    assert!(
+        stdout
+            .lines()
+            .any(|l| l.contains("Try:") && l.contains("list")),
+        "stdout: {stdout}"
+    );
+
+    // `el` is ignored before `fix`, and `fix` still must not overwrite the
+    // previous failure with itself.
+    let out_el = run_c("lits; el fix", &home, Some(&fake_bin));
+    let stdout_el = String::from_utf8_lossy(&out_el.stdout);
+    assert!(out_el.status.success());
+    assert!(stdout_el.contains("`lits` isn't a recognized command."));
+    assert!(
+        stdout_el
+            .lines()
+            .any(|l| l.contains("Try:") && l.contains("list")),
+        "stdout: {stdout_el}"
+    );
+
+    // An explicit different command overrides the last failed command.
+    let out_override = run_c("lits; fix install pthon", &home, Some(&fake_bin));
+    let stdout_override = String::from_utf8_lossy(&out_override.stdout);
+    assert!(out_override.status.success());
+    assert!(stdout_override.contains("Package `pthon`"));
+    assert!(stdout_override.contains("install python"));
+    assert!(!stdout_override.contains("lits"));
+
+    // Failures inside a pipeline are remembered too.
+    let out_pipe = run_c("echo hi | lits; fix", &home, Some(&fake_bin));
+    let stdout_pipe = String::from_utf8_lossy(&out_pipe.stdout);
+    assert!(out_pipe.status.success());
+    assert!(stdout_pipe.contains("`lits` isn't a recognized command."));
+    assert!(
+        stdout_pipe
+            .lines()
+            .any(|l| l.contains("Try:") && l.contains("list")),
+        "stdout: {stdout_pipe}"
+    );
+
+    let _ = fs::remove_dir_all(&home);
+}
