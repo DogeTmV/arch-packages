@@ -16,8 +16,8 @@ use crate::shell::ShellState;
 use std::io::Write;
 
 pub const BUILTIN_NAMES: &[&str] = &[
-    "alias", "cd", "commands", "echo", "exit", "explain", "export", "fix", "history", "nosudo",
-    "pwd", "source", "type",
+    "/update", "alias", "cd", "commands", "echo", "exit", "explain", "export", "fix", "history",
+    "nosudo", "pwd", "source", "type",
 ];
 
 pub const KEYWORDS: &[&str] = &[
@@ -37,6 +37,7 @@ pub fn run_builtin(
     out: &mut dyn Write,
 ) -> Option<i32> {
     let status = match name {
+        "/update" => crate::self_update::run(state, out),
         "cd" => cd::run(args, state, out),
         "commands" => commands::run(args, state, out),
         "explain" => explain::run(args, state, out),

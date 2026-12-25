@@ -46,6 +46,11 @@ pub fn run(_args: &[String], state: &ShellState, out: &mut dyn Write) -> i32 {
         "  \x1b[35m{:<14}\x1b[0m -> Analyzes errors / typos and suggests fixes",
         "fix [cmd]"
     );
+    let _ = writeln!(
+        out,
+        "  \x1b[35m{:<14}\x1b[0m -> Updates Doge Shell itself to the latest version",
+        "/update"
+    );
 
     if !state.sudo_cmds.is_empty() {
         let _ = writeln!(

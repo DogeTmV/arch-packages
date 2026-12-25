@@ -8,6 +8,7 @@ mod lexer;
 mod line_editor;
 mod parser;
 mod prompt;
+mod self_update;
 mod shell;
 mod sudo_session;
 mod sys_detect;
@@ -145,6 +146,8 @@ fn run_interactive() -> i32 {
     if let Some(rc) = state.dogeshrc_path() {
         state.load_rc_file(&rc, Some(&mut sudo_session));
     }
+
+    crate::self_update::notify_if_available(&state);
 
     // Authenticate sudo once at interactive launch so later commands that truly
     // need root don't interrupt you; normal commands still run as user.

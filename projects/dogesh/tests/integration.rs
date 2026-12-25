@@ -450,3 +450,33 @@ alt.remove=yay -R
 
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn slash_update_runs_package_manager_update_for_dogesh() {
+    let home = make_temp_dir("self_update");
+    let fake_bin = home.join("bin");
+    fs::create_dir_all(&fake_bin).unwrap();
+    write_exec(&fake_bin, "sudo", "#!/bin/sh\necho \"SUDO:$*\"\n");
+    write_exec(&fake_bin, "pacman", "#!/bin/sh\necho \"PACMAN:$*\"\n");
+
+    let profile = "\
+distro_name=Arch Linux
+distro_id=arch
+pkg_manager=pacman
+cmd.install=sudo pacman -S
+cmd.remove=sudo pacman -R
+";
+    fs::write(home.join(".dogesh_system"), profile).unwrap();
+
+    let out = run_c("/update; explain /update", &home, Some(&fake_bin));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stdout.contains("SUDO:pacman -Sy --needed dogesh"), "stdout: {stdout}");
+    assert!(stdout.contains("Updates Doge Shell itself"));
+
+    let _ = fs::remove_dir_all(&home);
+}

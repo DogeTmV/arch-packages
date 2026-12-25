@@ -1,0 +1,286 @@
+use crate::shell::ShellState;
+use crate::sys_detect::find_executable_in_path;
+use std::cmp::Ordering;
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+const PACKAGE_NAME: &str = "dogesh";
+
+/// Package-manager commands used to update Doge Shell itself.
+pub fn update_steps(state: &ShellState) -> Vec<Vec<String>> {
+    let raw: Vec<&[&str]> = match state.system.pkg_manager.as_deref() {
+        Some("pacman") => vec![&["sudo", "pacman", "-Sy", "--needed", PACKAGE_NAME]],
+        Some("apt") => vec![
+            &["sudo", "apt", "update"],
+            &["sudo", "apt", "install", "--only-upgrade", "-y", PACKAGE_NAME],
+        ],
+        Some("dnf") => vec![&["sudo", "dnf", "upgrade", "--refresh", "-y", PACKAGE_NAME]],
+        Some("zypper") => vec![
+            &["sudo", "zypper", "--non-interactive", "refresh"],
+            &["sudo", "zypper", "--non-interactive", "update", PACKAGE_NAME],
+        ],
+        Some("apk") => vec![
+            &["sudo", "apk", "update"],
+            &["sudo", "apk", "upgrade", PACKAGE_NAME],
+        ],
+        Some("xbps") => vec![&["sudo", "xbps-install", "-S", PACKAGE_NAME]],
+        _ => Vec::new(),
+    };
+    raw.into_iter()
+        .map(|parts| parts.iter().map(|s| (*s).to_string()).collect())
+        .collect()
+}
+
+/// Runs `/update`: refresh the package index and upgrade the `dogesh` package.
+pub fn run(state: &ShellState, out: &mut dyn Write) -> i32 {
+    let steps = update_steps(state);
+    if steps.is_empty() {
+        let _ = writeln!(
+            out,
+            "\x1b[33mDoge Shell:\x1b[0m couldn't detect a package manager to update with. Run `dogesh --detect` and try again."
+        );
+        return 1;
+    }
+
+    let _ = writeln!(out, "\x1b[1;36m/update\x1b[0m — updating Doge Shell...");
+    let mut status = 0;
+    for step in steps {
+        status = run_step(&step, state, out);
+        if status != 0 {
+            break;
+        }
+    }
+
+    if status == 0 {
+        let _ = writeln!(
+            out,
+            "\x1b[1;32mDoge Shell is up to date.\x1b[0m Restart dogesh to use the new version."
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "\x1b[1;31mDoge Shell update failed\x1b[0m (exit code {status})."
+        );
+    }
+    status
+}
+
+fn run_step(step: &[String], state: &ShellState, out: &mut dyn Write) -> i32 {
+    let Some(program) = step.first() else {
+        return 0;
+    };
+    let path_var = state.get_var("PATH").unwrap_or("");
+    let Some(exe) = find_executable_in_path(program, path_var) else {
+        let _ = writeln!(out, "dogesh: /update: `{program}` not found");
+        return 127;
+    };
+
+    let mut cmd = Command::new(exe);
+    cmd.args(&step[1..])
+        .current_dir(&state.cwd)
+        .env_clear()
+        .envs(state.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit());
+
+    match cmd.status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(err) => {
+            let _ = writeln!(out, "dogesh: /update: {program}: {err}");
+            1
+        }
+    }
+}
+
+/// Returns `(installed_version, available_version)` when a newer `dogesh`
+/// package is available in the configured repository database.
+pub fn check_for_update(state: &ShellState) -> Option<(String, String)> {
+    if state.system.pkg_manager.as_deref() != Some("pacman") {
+        return None;
+    }
+
+    let installed_out = run_capture(state, "pacman", &["-Q", PACKAGE_NAME])?;
+    let installed = installed_out
+        .lines()
+        .next()?
+        .split_whitespace()
+        .nth(1)?
+        .to_string();
+
+    let info = run_capture(state, "pacman", &["-Si", PACKAGE_NAME])?;
+    let available = info.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        (key.trim() == "Version").then(|| value.trim().to_string())
+    })?;
+
+    if compare_versions(&available, &installed) == Ordering::Greater {
+        Some((installed, available))
+    } else {
+        None
+    }
+}
+
+/// Builds the user-facing notification shown at interactive startup.
+pub fn update_notice(state: &ShellState) -> Option<String> {
+    let (installed, available) = check_for_update(state)?;
+    let mut msg = String::new();
+    msg.push_str("\n\x1b[1;33m╭─ Update available ─────────────────────────────╮\x1b[0m\n");
+    msg.push_str(&format!(
+        "\x1b[1;33m│\x1b[0m Doge Shell \x1b[1m{available}\x1b[0m is available (installed: {installed}).\n"
+    ));
+    msg.push_str("\x1b[1;33m│\x1b[0m Run \x1b[1;32m/update\x1b[0m to install it.\n");
+    msg.push_str("\x1b[1;33m╰────────────────────────────────────────────────╯\x1b[0m");
+    Some(msg)
+}
+
+pub fn notify_if_available(state: &ShellState) {
+    if let Some(msg) = update_notice(state) {
+        println!("{msg}");
+    }
+}
+
+fn run_capture(state: &ShellState, program: &str, args: &[&str]) -> Option<String> {
+    let path_var = state.get_var("PATH").unwrap_or("");
+    let exe = find_executable_in_path(program, path_var)?;
+    let output = Command::new(exe)
+        .args(args)
+        .current_dir(&state.cwd)
+        .env_clear()
+        .envs(state.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum VerPart {
+    Num(u64),
+    Text(String),
+}
+
+fn version_parts(version: &str) -> Vec<VerPart> {
+    let mut parts = Vec::new();
+    let mut chars = version.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch.is_ascii_digit() {
+            let mut digits = String::from(ch);
+            while let Some(next) = chars.peek()
+                && next.is_ascii_digit()
+            {
+                digits.push(*next);
+                chars.next();
+            }
+            parts.push(VerPart::Num(digits.parse().unwrap_or(u64::MAX)));
+        } else {
+            parts.push(VerPart::Text(ch.to_string()));
+        }
+    }
+    parts
+}
+
+fn compare_versions(a: &str, b: &str) -> Ordering {
+    let a = version_parts(a);
+    let b = version_parts(b);
+    for (x, y) in a.iter().zip(b.iter()) {
+        let ord = match (x, y) {
+            (VerPart::Num(x), VerPart::Num(y)) => x.cmp(y),
+            (VerPart::Text(x), VerPart::Text(y)) => x.cmp(y),
+            _ => format!("{x:?}").cmp(&format!("{y:?}")),
+        };
+        if ord != Ordering::Equal {
+            return ord;
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    fn fake_state(script: &str) -> (ShellState, PathBuf) {
+        let id = COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "dogesh_update_unit_{}_{}",
+            std::process::id(),
+            id
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let pacman = dir.join("pacman");
+        fs::write(&pacman, script).unwrap();
+        let mut perms = fs::metadata(&pacman).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&pacman, perms).unwrap();
+
+        let mut state = ShellState::new_bare();
+        state.env.insert(
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", dir.display()),
+        );
+        state.cwd = dir.clone();
+        state.system.pkg_manager = Some("pacman".to_string());
+        (state, dir)
+    }
+
+    #[test]
+    fn detects_newer_package_version() {
+        let (state, dir) = fake_state(
+            "#!/bin/sh\n\
+             if [ \"$1\" = \"-Q\" ]; then echo 'dogesh 0.1.0-4'; exit 0; fi\n\
+             if [ \"$1\" = \"-Si\" ]; then echo 'Name            : dogesh'; echo 'Version         : 0.1.0-5'; exit 0; fi\n\
+             exit 1\n",
+        );
+        let notice = update_notice(&state).expect("expected update notice");
+        assert!(notice.contains("0.1.0-5"));
+        assert!(notice.contains("/update"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ignores_same_or_older_repo_version() {
+        let (state, dir) = fake_state(
+            "#!/bin/sh\n\
+             if [ \"$1\" = \"-Q\" ]; then echo 'dogesh 0.1.0-5'; exit 0; fi\n\
+             if [ \"$1\" = \"-Si\" ]; then echo 'Version         : 0.1.0-5'; exit 0; fi\n\
+             exit 1\n",
+        );
+        assert!(check_for_update(&state).is_none());
+
+        let parsed = version_parts("0.1.0-5");
+        assert_eq!(parsed, version_parts("0.1.0-5"));
+        assert_eq!(compare_versions("0.1.0-10", "0.1.0-4"), Ordering::Greater);
+        assert_eq!(compare_versions("0.1.0-4", "0.1.0-5"), Ordering::Less);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn builds_pacman_update_command() {
+        let (state, dir) = fake_state("#!/bin/sh\nexit 0\n");
+        let steps = update_steps(&state);
+        assert_eq!(
+            steps,
+            vec![vec![
+                "sudo".to_string(),
+                "pacman".to_string(),
+                "-Sy".to_string(),
+                "--needed".to_string(),
+                "dogesh".to_string()
+            ]]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

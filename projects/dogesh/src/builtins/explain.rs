@@ -121,6 +121,7 @@ fn builtin_description(name: &str) -> Option<&'static str> {
         "reload" => "Reloads `~/.dogeshrc` so alias and prompt changes take effect immediately.",
         "explain" => "Explains what a command does in plain English.",
         "fix" => "Analyzes a failed or misspelled command, explains why it failed, and suggests a fix.",
+        "/update" => "Updates Doge Shell itself to the latest published package, then reminds you to restart the shell.",
 
         // Navigation & files
         "list" => "Lists the files and folders inside the current directory.",
